@@ -1,0 +1,23 @@
+node_modules/
+*.log
+dist/
+build/
+coverage/
+.cache/
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Secrets
+.env
+.env.*
+!.env.example
+cookies*.txt
+
+# Téléchargements locaux
+downloads/
+*.mp3
+*.mp4
+*.webm
+*.m4a
