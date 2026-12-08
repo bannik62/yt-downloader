@@ -1,6 +1,6 @@
-import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import { buildDownloadArgs } from './ytdlpArgs.js';
+import { processes } from './proc.js';
 
 /** Découpe un flux en lignes (yt-dlp utilise \n, parfois \r). */
 export function createLineSplitter(onLine) {
@@ -23,7 +23,7 @@ export function createLineSplitter(onLine) {
  * Runner réel : lance yt-dlp avec une copie temporaire des cookies (si présents).
  * @param {{ ytdlp: {path:string}, ffmpeg: {path:string, fromBin:boolean}, cookies: import('./cookies.js').CookieStore, outputDir: string }} deps
  */
-export function createYtdlpRunner({ ytdlp, ffmpeg, cookies, outputDir }) {
+export function createYtdlpRunner({ ytdlp, ffmpeg, cookies, outputDir, procs = processes }) {
   return async (job, onLine) => {
     await fs.mkdir(outputDir, { recursive: true });
     return cookies.withTempCopy(
@@ -38,10 +38,10 @@ export function createYtdlpRunner({ ytdlp, ffmpeg, cookies, outputDir }) {
             cookiesPath: cookiesPath ?? undefined,
             ffmpegPath: ffmpeg.fromBin ? ffmpeg.path : undefined
           });
-          const child = spawn(ytdlp.path, args, {
+          // Processus suivi : arrêté (avec ffmpeg, son descendant) à la fermeture du serveur.
+          const child = procs.spawn(ytdlp.path, args, {
             stdio: ['ignore', 'pipe', 'pipe'],
-            env: { ...process.env, PYTHONUNBUFFERED: '1' },
-            windowsHide: true
+            env: { ...process.env, PYTHONUNBUFFERED: '1' }
           });
           // Le chemin de la copie des cookies ne doit jamais sortir dans une ligne.
           const mask = (line) => (cookiesPath ? line.split(cookiesPath).join('***') : line);

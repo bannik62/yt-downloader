@@ -1,6 +1,7 @@
 import Fastify from 'fastify';
 import multipart from '@fastify/multipart';
 import fastifyStatic from '@fastify/static';
+import { registerEmbedded } from './lib/embedded.js';
 import { loggerRedact, redactText } from './lib/redact.js';
 import { validateYoutubeUrl } from './lib/urls.js';
 import { COOKIES_MAX_BYTES } from './lib/cookies.js';
@@ -40,13 +41,15 @@ function sendPipeFallback(reply, preview, videoId, ac) {
  * @param {import('./lib/queue.js').DownloadQueue} deps.queue
  * @param {import('./lib/cookies.js').CookieStore} deps.cookies
  * @param {object|boolean} [deps.logger]
+ * @param {Map<string, {type: string, data: Buffer}>} [deps.embeddedPublic]  public/ embarqué (exécutable) ; sinon config.publicDir
  */
-export async function buildApp({ config, search, queue, cookies, preview, logger }) {
+export async function buildApp({ config, search, queue, cookies, preview, logger, embeddedPublic }) {
   const app = Fastify({
     logger:
       logger ??
       { level: config.logLevel, redact: loggerRedact },
-    bodyLimit: COOKIES_MAX_BYTES + 4096
+    bodyLimit: COOKIES_MAX_BYTES + 4096,
+    forceCloseConnections: true // app.close() ne reste pas bloqué par un flux de pré-écoute ouvert
   });
 
   app.setErrorHandler((err, req, reply) => {
@@ -57,7 +60,8 @@ export async function buildApp({ config, search, queue, cookies, preview, logger
   });
 
   await app.register(multipart, { limits: { fileSize: COOKIES_MAX_BYTES, files: 1, fields: 0 } });
-  await app.register(fastifyStatic, { root: config.publicDir });
+  if (embeddedPublic) registerEmbedded(app, embeddedPublic);
+  else await app.register(fastifyStatic, { root: config.publicDir });
 
   app.get('/api/health', async () => ({ ok: true }));
 
