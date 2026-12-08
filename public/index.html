@@ -5,25 +5,42 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>yt-downloader</title>
   <style>
-    body { font: 16px system-ui, sans-serif; max-width: 42rem; margin: 2rem auto; padding: 0 1rem; }
+    body { font: 16px system-ui, sans-serif; max-width: 72rem; margin: 2rem auto; padding: 0 1rem; }
+    .columns { display: grid; grid-template-columns: 1fr 1fr; gap: 2rem; align-items: start; }
+    @media (max-width: 799px) { .columns { grid-template-columns: 1fr; } }
+    section { min-width: 0; }
     form { display: flex; gap: .5rem; }
-    input { flex: 1; padding: .5rem; }
-    li { margin: .5rem 0; }
+    input { flex: 1; min-width: 0; padding: .5rem; }
+    ul { list-style: none; padding: 0; }
+    li { margin: .5rem 0; padding: .25rem 0; border-bottom: 1px solid #eee; }
     img { vertical-align: middle; width: 80px; margin-right: .5rem; }
+    progress { width: 100%; height: 1rem; vertical-align: middle; }
+    .url { display: block; overflow-wrap: anywhere; }
     .err { color: #b00020; }
     small { color: #666; }
+    .col-head { display: flex; justify-content: space-between; align-items: center; gap: .5rem; flex-wrap: wrap; }
   </style>
 </head>
 <body>
   <h1>yt-downloader</h1>
   <p><small>Page provisoire — la PWA arrive plus tard.</small></p>
-  <form id="f">
-    <input id="q" placeholder="Recherche YouTube ou URL" required>
-    <button>Chercher</button>
-  </form>
-  <ul id="results"></ul>
-  <h2>Téléchargements</h2>
-  <ul id="jobs"></ul>
+  <main class="columns">
+    <section id="col-search">
+      <h2>Recherche YouTube</h2>
+      <form id="f">
+        <input id="q" placeholder="Recherche YouTube ou URL" required>
+        <button>Chercher</button>
+      </form>
+      <ul id="results"></ul>
+    </section>
+    <section id="col-downloads">
+      <div class="col-head">
+        <h2>Téléchargements</h2>
+        <button id="clear" type="button" title="Retire les téléchargements terminés ou en erreur de la liste (les MP3 restent sur le disque)">Nettoyer les terminés</button>
+      </div>
+      <ul id="jobs"></ul>
+    </section>
+  </main>
   <script>
     const $ = (id) => document.getElementById(id);
     const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -51,11 +68,20 @@
 
     async function refresh() {
       const { jobs } = await (await fetch('/api/downloads')).json();
-      $('jobs').innerHTML = jobs.slice().reverse().map((j) =>
-        `<li>${esc(j.status)} ${j.percent}% — <small>${esc(j.url)}</small>
-         ${j.items.map((i) => `<div>${esc(i.title || '#' + i.index)} : ${esc(i.status)}${i.error ? ` <span class="err">${esc(i.error)}</span>` : ''}</div>`).join('')}
-         ${j.error ? `<div class="err">${esc(j.error)}</div>` : ''}</li>`).join('');
+      $('jobs').innerHTML = jobs.slice().reverse().map((j) => {
+        const pct = Math.max(0, Math.min(100, Number(j.percent) || 0));
+        return `<li>
+         <div><b>${esc(j.status)}</b> ${pct}% — <small class="url">${esc(j.url)}</small></div>
+         <progress max="100" value="${pct}">${pct}%</progress>
+         ${j.items.map((i) => `<div>${esc(i.title || '#' + i.index)} : ${esc(i.status)} ${Number(i.percent) || 0}%${i.error ? ` <span class="err">${esc(i.error)}</span>` : ''}</div>`).join('')}
+         ${j.error ? `<div class="err">${esc(j.error)}</div>` : ''}</li>`;
+      }).join('');
     }
+    $('clear').onclick = async () => {
+      await fetch('/api/downloads/finished', { method: 'DELETE' });
+      refresh();
+    };
+
     refresh(); setInterval(refresh, 2000);
   </script>
 </body>

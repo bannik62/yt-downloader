@@ -39,6 +39,17 @@ export class DownloadQueue {
     return job ? publicJob(job) : null;
   }
 
+  /**
+   * Retire de la file les jobs terminés (done, partial) ou en erreur.
+   * Ne touche ni aux jobs en attente/en cours, ni aux fichiers sur le disque.
+   * @returns {number} nombre de jobs retirés
+   */
+  clearFinished() {
+    const before = this.#jobs.length;
+    this.#jobs = this.#jobs.filter((j) => !['done', 'partial', 'error'].includes(j.status));
+    return before - this.#jobs.length;
+  }
+
   /** Garde les `maxJobs` derniers jobs (jamais un job en cours ou en attente). */
   #trim() {
     while (this.#jobs.length > this.#maxJobs) {

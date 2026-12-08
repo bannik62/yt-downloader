@@ -89,6 +89,9 @@ export async function buildApp({ config, search, queue, cookies, logger }) {
 
   app.get('/api/downloads', async () => ({ jobs: queue.list() }));
 
+  // Retire les jobs terminés / en erreur de la file (ne supprime aucun MP3).
+  app.delete('/api/downloads/finished', async () => ({ removed: queue.clearFinished() }));
+
   app.get('/api/downloads/:id', async (req) => {
     const job = queue.get(req.params.id);
     if (!job) throw httpError(404, 'Téléchargement introuvable');

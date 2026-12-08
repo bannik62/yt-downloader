@@ -73,6 +73,7 @@ Exemple : `YTD_LAN=1 PORT=4000 npm run dev`
 | `POST /api/downloads` `{ "url": "…", "playlistEnd": 10 }` | Ajoute un MP3 / une playlist à la file (202). `playlistEnd` optionnel (1..50, défaut 10) |
 | `GET /api/downloads` | File et progression (polling). Par titre : `status`, `percent`, `error` lisible |
 | `GET /api/downloads/:id` | Un téléchargement |
+| `DELETE /api/downloads/finished` | Retire de la file les téléchargements terminés ou en erreur (`{ "removed": n }`). Ne touche pas aux jobs en attente/en cours ni aux MP3 sur le disque |
 | `GET /api/account/cookies` | `{ present, updatedAt }` |
 | `POST /api/account/cookies` | Envoie un `cookies.txt` (Netscape) : multipart (champ fichier) ou corps `text/plain` — 512 Ko max |
 | `DELETE /api/account/cookies` | Supprime le cookies.txt |
