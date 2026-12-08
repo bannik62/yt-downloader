@@ -4,6 +4,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { buildApp } from '../src/app.js';
 import { loadConfig } from '../src/lib/config.js';
 import { CookieStore } from '../src/lib/cookies.js';
@@ -12,6 +13,9 @@ import { PreviewService, buildPreviewArgs, resolveWithYtdlp, cacheTtl } from '..
 import { redactUrls } from '../src/lib/redact.js';
 
 const DATA = Buffer.from('0123456789abcdefghijklmnopqrstuvwxyz'); // 36 octets
+// Binaire factice livré avec les tests (indépendant de bin/yt-dlp et du PATH).
+const FAKE_YTDLP = fileURLToPath(new URL('./fixtures/fake-yt-dlp', import.meta.url));
+
 let upstream;
 let upstreamUrl;
 const upstreamHits = [];
@@ -57,7 +61,7 @@ async function setup({ maxConcurrent = 3, delay = 0, fail = false, ttlMs } = {})
   else delete process.env.FAKE_FAIL;
   const config = { ...loadConfig({}, { home: dir }), dataDir: path.join(dir, 'data'), publicDir: path.resolve('public') };
   const preview = new PreviewService({
-    resolve: (videoId, signal) => resolveWithYtdlp('/tmp/fakeyt/yt-dlp', buildPreviewArgs({ videoId }), { signal }),
+    resolve: (videoId, signal) => resolveWithYtdlp(FAKE_YTDLP, buildPreviewArgs({ videoId }), { signal }),
     maxConcurrent,
     ttlMs
   });
