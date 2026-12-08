@@ -26,26 +26,40 @@ function intInRange(raw, def, min, max, name) {
   return n;
 }
 
-function expandHome(p, home) {
+/** Module `path` de la plateforme visée (permet de tester les chemins Windows depuis Linux). */
+export function pathFor(platform) {
+  return platform === 'win32' ? path.win32 : path.posix;
+}
+
+function expandHome(p, home, pth) {
   if (p === '~') return home;
-  if (p.startsWith('~/') || p.startsWith('~\\')) return path.join(home, p.slice(2));
+  if (p.startsWith('~/') || p.startsWith('~\\')) return pth.join(home, p.slice(2));
   return p;
 }
 
-/** Dossier de données de l'appli (cookies...). */
+/** Dossier des MP3 par défaut : ~/Music/yt-downloader (Windows : %USERPROFILE%\Music\yt-downloader). */
+export function defaultDownloadDir(env, platform, home) {
+  const pth = pathFor(platform);
+  const base = platform === 'win32' ? env.USERPROFILE || home : home;
+  return pth.join(base, 'Music', 'yt-downloader');
+}
+
+/** Dossier de données de l'appli (cookies...) : Windows %LOCALAPPDATA%\yt-downloader, sinon XDG. */
 export function defaultDataDir(env, platform, home) {
+  const pth = pathFor(platform);
   if (platform === 'win32') {
-    return path.join(env.APPDATA || path.join(home, 'AppData', 'Roaming'), 'yt-downloader');
+    return pth.join(env.LOCALAPPDATA || pth.join(home, 'AppData', 'Local'), 'yt-downloader');
   }
-  return path.join(env.XDG_DATA_HOME || path.join(home, '.local', 'share'), 'yt-downloader');
+  return pth.join(env.XDG_DATA_HOME || pth.join(home, '.local', 'share'), 'yt-downloader');
 }
 
 /**
  * Lit la configuration depuis les variables d'environnement.
  *  PORT                    port HTTP (3939)
  *  YTD_LAN=1               écoute sur 0.0.0.0 au lieu de 127.0.0.1
- *  YTD_DOWNLOAD_DIR        dossier des MP3 (~/Music/yt-downloader)
- *  YTD_DATA_DIR            dossier de données (cookies)
+ *  YTD_DOWNLOAD_DIR        dossier des MP3 (~/Music/yt-downloader ; Windows : %USERPROFILE%\Music\yt-downloader)
+ *  YTD_DATA_DIR            dossier de données, cookies (Windows : %LOCALAPPDATA%\yt-downloader)
+ *  YTD_NO_BROWSER=1        n'ouvre pas le navigateur au lancement de l'exécutable
  *  YTD_CONCURRENCY         téléchargements en parallèle (1)
  *  YTD_PLAYLIST_END        nb max de titres par playlist (10)
  */
@@ -54,15 +68,16 @@ export function loadConfig(
   { platform = process.platform, home = os.homedir() } = {}
 ) {
   const lan = isTrue(env.YTD_LAN);
+  const pth = pathFor(platform);
   return {
     lan,
     host: lan ? '0.0.0.0' : '127.0.0.1',
     port: intInRange(env.PORT, DEFAULT_PORT, 1, 65535, 'PORT'),
-    downloadDir: path.resolve(
-      expandHome(env.YTD_DOWNLOAD_DIR || path.join(home, 'Music', 'yt-downloader'), home)
+    downloadDir: pth.resolve(
+      expandHome(env.YTD_DOWNLOAD_DIR || defaultDownloadDir(env, platform, home), home, pth)
     ),
-    dataDir: path.resolve(
-      expandHome(env.YTD_DATA_DIR || defaultDataDir(env, platform, home), home)
+    dataDir: pth.resolve(
+      expandHome(env.YTD_DATA_DIR || defaultDataDir(env, platform, home), home, pth)
     ),
     concurrency: intInRange(env.YTD_CONCURRENCY, 1, 1, 4, 'YTD_CONCURRENCY'),
     playlistEnd: intInRange(

@@ -14,6 +14,7 @@ export class DownloadQueue {
   #jobs = [];
   #running = 0;
   #log;
+  #closed = false;
 
   constructor({ runner, concurrency = 1, maxJobs = 50, log = () => {} }) {
     this.#runner = runner;
@@ -66,8 +67,13 @@ export class DownloadQueue {
     }
   }
 
+  /** Arrêt du serveur : plus aucun job ne démarre. */
+  close() {
+    this.#closed = true;
+  }
+
   #pump() {
-    while (this.#running < this.#concurrency) {
+    while (!this.#closed && this.#running < this.#concurrency) {
       const job = this.#jobs.find((j) => j.status === 'queued');
       if (!job) return;
       this.#running++;

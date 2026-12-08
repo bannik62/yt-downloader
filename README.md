@@ -35,7 +35,7 @@ Pas de VPS, pas de proxy : tout tourne sur ta machine.
 
 Prérequis : **Node.js ≥ 20**, **yt-dlp** et **ffmpeg** (avec ffprobe).
 
-Les binaires sont cherchés d'abord dans `bin/` (à côté de l'exécutable, ou à la racine du projet en dev),
+Les binaires sont cherchés d'abord dans `bin/` à la racine du projet (en dev ; pour l'exécutable : à côté du `.exe`),
 sinon dans le `PATH`.
 
 ```bash
@@ -57,10 +57,11 @@ npm start         # sans watch
 |---|---|---|
 | `PORT` | `3939` | Port HTTP |
 | `YTD_LAN` | désactivé | `1` : écoute sur `0.0.0.0` (téléphone sur le même Wi-Fi). **Aucune authentification** : à n'utiliser que sur un réseau de confiance |
-| `YTD_DOWNLOAD_DIR` | `~/Music/yt-downloader` | Dossier des MP3 |
-| `YTD_DATA_DIR` | `~/.local/share/yt-downloader` (`%APPDATA%\yt-downloader` sous Windows) | Données de l'appli (cookies) |
+| `YTD_DOWNLOAD_DIR` | `~/Music/yt-downloader` (`%USERPROFILE%\Music\yt-downloader` sous Windows) | Dossier des MP3 |
+| `YTD_DATA_DIR` | `~/.local/share/yt-downloader` (`%LOCALAPPDATA%\yt-downloader` sous Windows) | Données de l'appli (cookies) |
 | `YTD_CONCURRENCY` | `1` | Téléchargements simultanés (1..4) |
 | `YTD_PLAYLIST_END` | `10` | Titres max par playlist (1..50) |
+| `YTD_NO_BROWSER` | désactivé | `1` : l'exécutable n'ouvre pas le navigateur au lancement |
 | `LOG_LEVEL` | `info` | Niveau de log |
 
 Exemple : `YTD_LAN=1 PORT=4000 npm run dev`
@@ -105,10 +106,31 @@ Il est stocké dans le dossier de données (permissions 600), jamais loggé, et 
 ### Structure
 
 ```
-src/index.js        démarrage
+src/index.js        démarrage (src/main.js : assemblage ; src/exe-entry.js : point d'entrée de l'exécutable)
 src/app.js          routes Fastify
 src/lib/            config, binaires, args yt-dlp, recherche, file, cookies, masquage des secrets
 public/             page provisoire (la PWA viendra plus tard)
+scripts/            fetch-binaries.js (yt-dlp.exe + ffmpeg.exe vérifiés), build-exe.js (exécutable Windows)
 test/               tests node:test
 bin/                yt-dlp / ffmpeg embarqués (ignorés par git)
 ```
+
+## Obtenir l'exécutable
+
+Un seul `.exe` Windows (x64), page web embarquée, qui ouvre ton navigateur au lancement
+(`YTD_NO_BROWSER=1` pour l'éviter). Les MP3 vont dans `%USERPROFILE%\Music\yt-downloader`.
+
+**Option A — le construire soi-même** (Windows PowerShell/cmd ou Linux, Node ≥ 20, aucun autre outil) :
+
+```bash
+git clone <ce dépôt> && cd yt-downloader
+npm install
+npm run build:exe        # télécharge yt-dlp.exe + ffmpeg.exe (SHA-256 vérifiés) puis construit l'exécutable
+dist/win/yt-downloader.exe
+```
+
+`dist/win/` contient `yt-downloader.exe`, `yt-dlp.exe` et `ffmpeg.exe` : garde les trois dans le même dossier.
+Ctrl+C ou la fermeture de la fenêtre arrête aussi les téléchargements en cours.
+L'exécutable n'est pas signé : Windows SmartScreen / l'antivirus peut le signaler (« Informations complémentaires » → « Exécuter quand même »).
+
+**Option B — installeur Inno Setup** : à venir.

@@ -1,6 +1,6 @@
-import { spawn } from 'node:child_process';
 import { Readable } from 'node:stream';
 import { redactText } from './redact.js';
+import { processes, runCapture } from './proc.js';
 
 export const PREVIEW_TTL_MS = 5 * 60_000;
 const EXPIRY_MARGIN_MS = 60_000;
@@ -32,20 +32,11 @@ export function buildPreviewPipeArgs({ videoId, cookiesPath }) {
   return args;
 }
 
-/** Démarre yt-dlp en mode pipe. `kill()` tue tout le groupe de processus. */
-export function spawnYtdlpPipe(ytdlpPath, args) {
-  const group = process.platform !== 'win32';
-  const child = spawn(ytdlpPath, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, detached: group });
+/** Démarre yt-dlp en mode pipe. `kill()` arrête tout l'arbre de processus (Linux : groupe, Windows : taskkill /T). */
+export function spawnYtdlpPipe(ytdlpPath, args, { procs = processes } = {}) {
+  const child = procs.spawn(ytdlpPath, args, { stdio: ['ignore', 'pipe', 'pipe'] });
   child.stderr.resume(); // on ne lit pas stderr : pas d'URL dans les logs
-  const kill = () => {
-    try {
-      if (group && child.pid) process.kill(-child.pid, 'SIGKILL');
-      else child.kill('SIGKILL');
-    } catch {
-      /* déjà terminé */
-    }
-  };
-  return { child, kill };
+  return { child, kill: () => procs.killTree(child) };
 }
 
 function previewError(statusCode, message) {
@@ -66,57 +57,23 @@ export function cacheTtl(url, now, ttlMs = PREVIEW_TTL_MS) {
   return Math.max(0, ttl);
 }
 
-/** Lance yt-dlp -g et renvoie l'URL directe. Tué si `signal` est annulé ou au timeout. */
-export function resolveWithYtdlp(ytdlpPath, args, { signal, timeoutMs = 30_000 } = {}) {
-  return new Promise((resolve, reject) => {
-    // detached (hors Windows) : yt-dlp est un lanceur qui démarre un processus fils ;
-    // un groupe de processus permet de tuer les deux d'un coup.
-    const group = process.platform !== 'win32';
-    const child = spawn(ytdlpPath, args, {
-      stdio: ['ignore', 'pipe', 'pipe'],
-      windowsHide: true,
-      detached: group
-    });
-    const killTree = () => {
-      try {
-        if (group && child.pid) process.kill(-child.pid, 'SIGKILL');
-        else child.kill('SIGKILL');
-      } catch {
-        /* déjà terminé */
-      }
-    };
-    let out = '';
-    let err = '';
-    let timedOut = false;
-    const timer = setTimeout(() => {
-      timedOut = true;
-      killTree();
-    }, timeoutMs);
-    const onAbort = () => killTree();
-    if (signal?.aborted) killTree();
-    else signal?.addEventListener('abort', onAbort, { once: true });
-
-    child.stdout.setEncoding('utf8').on('data', (c) => (out += c));
-    child.stderr.setEncoding('utf8').on('data', (c) => (err += c));
-    child.on('error', (e) => {
-      clearTimeout(timer);
-      reject(
-        previewError(503, e.code === 'ENOENT' ? 'yt-dlp est introuvable (bin/ ou PATH)' : 'Impossible de lancer yt-dlp')
-      );
-    });
-    child.on('close', (code) => {
-      clearTimeout(timer);
-      signal?.removeEventListener('abort', onAbort);
-      if (signal?.aborted) return reject(previewError(499, 'Client déconnecté'));
-      if (timedOut) return reject(previewError(504, 'Pré-écoute : yt-dlp a mis trop de temps'));
-      const url = out.split('\n').map((l) => l.trim()).find((l) => /^https?:\/\//.test(l));
-      if (code !== 0 || !url) {
-        const detail = redactText(err.trim().split('\n').pop() || '');
-        return reject(previewError(502, `Pré-écoute impossible${detail ? ` : ${detail}` : ''}`));
-      }
-      resolve(url);
-    });
-  });
+/** Lance yt-dlp -g et renvoie l'URL directe. Arbre de processus tué si `signal` est annulé ou au timeout. */
+export async function resolveWithYtdlp(ytdlpPath, args, { signal, timeoutMs = 30_000, procs = processes } = {}) {
+  const r = await runCapture(ytdlpPath, args, { signal, timeoutMs, procs });
+  if (r.spawnError) {
+    throw previewError(
+      503,
+      r.spawnError === 'ENOENT' ? 'yt-dlp est introuvable (bin/ ou PATH)' : 'Impossible de lancer yt-dlp'
+    );
+  }
+  if (r.aborted) throw previewError(499, 'Client déconnecté');
+  if (r.timedOut) throw previewError(504, 'Pré-écoute : yt-dlp a mis trop de temps');
+  const url = r.stdout.split('\n').map((l) => l.trim()).find((l) => /^https?:\/\//.test(l));
+  if (r.code !== 0 || !url) {
+    const detail = redactText(r.stderr.trim().split('\n').pop() || '');
+    throw previewError(502, `Pré-écoute impossible${detail ? ` : ${detail}` : ''}`);
+  }
+  return url;
 }
 
 /**

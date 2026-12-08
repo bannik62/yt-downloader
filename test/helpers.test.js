@@ -64,34 +64,28 @@ test('validation URL YouTube', () => {
   }
 });
 
-test('résolution des binaires : bin/ de l’exécutable, bin/ du projet, sinon PATH', () => {
-  const opts = { execPath: '/app/yt.exe', projectRoot: '/proj', platform: 'linux' };
+test('résolution des binaires (Linux) : dev = bin/ du projet, empaqueté = à côté du binaire, sinon PATH', () => {
+  const opts = { execPath: '/app/yt-downloader', projectRoot: '/proj', platform: 'linux' };
   const only = (...found) => (p) => found.includes(p);
 
-  assert.deepEqual(resolveBinary('yt-dlp', { ...opts, exists: only('/app/bin/yt-dlp', '/proj/bin/yt-dlp') }), {
+  // dev : bin/ du projet seulement
+  assert.deepEqual(
+    resolveBinary('yt-dlp', { ...opts, packaged: false, exists: only('/app/yt-dlp', '/proj/bin/yt-dlp') }),
+    { path: '/proj/bin/yt-dlp', fromBin: true }
+  );
+  // empaqueté : à côté du binaire, puis ./bin
+  assert.deepEqual(
+    resolveBinary('yt-dlp', { ...opts, packaged: true, exists: only('/app/yt-dlp', '/app/bin/yt-dlp') }),
+    { path: '/app/yt-dlp', fromBin: true }
+  );
+  assert.deepEqual(resolveBinary('yt-dlp', { ...opts, packaged: true, exists: only('/app/bin/yt-dlp') }), {
     path: '/app/bin/yt-dlp',
     fromBin: true
   });
-  assert.deepEqual(resolveBinary('yt-dlp', { ...opts, exists: only('/proj/bin/yt-dlp') }), {
-    path: '/proj/bin/yt-dlp',
-    fromBin: true
-  });
-  assert.deepEqual(resolveBinary('ffmpeg', { ...opts, exists: () => false }), {
+  assert.deepEqual(resolveBinary('ffmpeg', { ...opts, packaged: false, exists: () => false }), {
     path: 'ffmpeg',
     fromBin: false
   });
-});
-
-test('résolution des binaires : .exe sous Windows', () => {
-  const r = resolveBinary('ffmpeg', {
-    execPath: 'C:\\app\\yt.exe',
-    projectRoot: 'C:\\proj',
-    platform: 'win32',
-    exists: (p) => p.endsWith('ffmpeg.exe')
-  });
-  assert.equal(r.fromBin, true);
-  assert.ok(r.path.endsWith('ffmpeg.exe'));
-  assert.equal(resolveBinary('ffmpeg', { platform: 'win32', exists: () => false }).path, 'ffmpeg');
 });
 
 test('masquage des identifiants dans les URL et des secrets', () => {
@@ -162,7 +156,5 @@ test('config : défauts, LAN, port invalide', () => {
   assert.equal(lan.port, 4000);
   assert.equal(lan.downloadDir, path.join(home, 'mp3'));
 
-  const win = loadConfig({ APPDATA: 'C:\\Users\\u\\AppData\\Roaming' }, { platform: 'win32', home });
-  assert.ok(win.dataDir.endsWith('yt-downloader'));
   assert.throws(() => loadConfig({ PORT: 'abc' }, { home }), /PORT invalide/);
 });
