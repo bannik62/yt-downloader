@@ -5,9 +5,12 @@
 const CREDS_IN_URL = /([a-z][a-z0-9+.-]*:\/\/)[^\s/@:]+(?::[^\s/@]*)?@/gi;
 const SENSITIVE_PARAM = /([?&](?:token|key|password|pass|auth|sig|signature|api_key|apikey)=)[^&\s]*/gi;
 
-/** Masque `user:pass@` dans toutes les URL d'un texte (proxy, etc.). */
+const GOOGLEVIDEO_URL = /https?:\/\/[^\s"'<>]*googlevideo\.com[^\s"'<>]*/gi;
+
+/** Masque `user:pass@` dans toutes les URL d'un texte (proxy, etc.) et les URL googlevideo entières. */
 export function redactUrls(text) {
   return String(text ?? '')
+    .replace(GOOGLEVIDEO_URL, '[url audio masquée]')
     .replace(CREDS_IN_URL, '$1***@')
     .replace(SENSITIVE_PARAM, '$1***');
 }

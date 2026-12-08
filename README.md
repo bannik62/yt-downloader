@@ -69,10 +69,12 @@ Exemple : `YTD_LAN=1 PORT=4000 npm run dev`
 
 | Route | Rôle |
 |---|---|
-| `GET /api/search?q=…&n=10` | Recherche YouTube (n : 1..25). Renvoie `id, title, duration, channel, thumbnail, url` |
-| `POST /api/downloads` `{ "url": "…", "playlistEnd": 10 }` | Ajoute un MP3 / une playlist à la file (202). `playlistEnd` optionnel (1..50, défaut 10) |
+| `GET /api/search?q=…&n=10` | Recherche YouTube (n : 1..50, défaut 10). Renvoie `id, title, duration, channel, thumbnail, url, downloaded` (`downloaded` : un MP3 `[id].mp3` existe dans le dossier de téléchargement) |
+| `POST /api/downloads` `{ "url": "…", "playlistEnd": 10, "quality": "best", "force": false }` | Ajoute un MP3 / une playlist à la file (202). Anti-doublon pour une vidéo seule : 409 `{ "error": "déjà téléchargé" }` si un MP3 `[id].mp3` existe, 409 `{ "error": "déjà en cours" }` si un job pour cet ID est en attente ou en cours. `force: true` (booléen) passe outre « déjà téléchargé » et ajoute `--force-overwrites` ; « déjà en cours » reste refusé. Pas de contrôle pour les playlists. `playlistEnd` optionnel (1..50, défaut 10). `quality` optionnel : `"best"` (VBR, `--audio-quality 0`, défaut), `"192"` (`192K`) ou `"128"` (`128K`) — autre valeur → 400 |
 | `GET /api/downloads` | File et progression (polling). Par titre : `status`, `percent`, `error` lisible |
 | `GET /api/downloads/:id` | Un téléchargement |
+| `GET /api/preview/:videoId` | Pré-écoute d'une vidéo (`videoId` : 11 caractères `[A-Za-z0-9_-]`, sinon 400). yt-dlp `-f bestaudio[ext=m4a]/bestaudio -g` donne l'URL directe (cookies utilisés s'ils sont configurés), gardée en cache mémoire 5 min (moins si l'URL expire avant). Le serveur relaie le flux en proxy en transmettant `Range` : 200 / 206 (+ `Content-Range`), 416 si la plage est invalide. Si l'amont répond 403, le cache est invalidé et la résolution est refaite une fois. Rien n'est écrit sur le disque. 3 résolutions yt-dlp simultanées max (au-delà 429, sans repli), timeout 30 s. **Repli** si le proxy est impossible (résolution `-g` en échec, amont injoignable ou refus persistant) : yt-dlp `-o -` envoie le flux sur stdout, relayé au client (200, sans Range donc sans seek). 502 si le repli échoue aussi |
+| `DELETE /api/downloads/finished` | Retire de la file les téléchargements terminés ou en erreur (`{ "removed": n }`). Ne touche pas aux jobs en attente/en cours ni aux MP3 sur le disque |
 | `GET /api/account/cookies` | `{ present, updatedAt }` |
 | `POST /api/account/cookies` | Envoie un `cookies.txt` (Netscape) : multipart (champ fichier) ou corps `text/plain` — 512 Ko max |
 | `DELETE /api/account/cookies` | Supprime le cookies.txt |
@@ -84,6 +86,15 @@ curl -XPOST localhost:3939/api/downloads -H 'content-type: application/json' \
 curl localhost:3939/api/downloads
 curl -F file=@cookies.txt localhost:3939/api/account/cookies
 ```
+
+### Page (provisoire)
+
+- Deux colonnes : recherche à gauche, téléchargements à droite (empilées sous 800 px).
+- Bouton **▶** à côté de chaque résultat de recherche : pré-écoute via `/api/preview/<id>` dans un seul lecteur `<audio>` partagé. Re-cliquer met en pause, cliquer sur un autre résultat change de piste.
+- Anti-doublon : badge **Déjà téléchargé** sur les résultats dont le MP3 existe, et le bouton devient **Retélécharger** (envoie `force: true`). Le badge se met à jour quand un téléchargement se termine (polling). Un refus 409 affiche « déjà téléchargé » ou « déjà en cours ».
+- Bouton **⚙ Paramètres** dans l'en-tête : ouvre une fenêtre modale (`<dialog>`), fermée par Échap, un clic à côté ou « Fermer ». Réglages gardés dans le `localStorage` :
+  - *Nombre de résultats de recherche* : 10 (défaut), 20, 25 ou 50 → envoyé en `n=` à `/api/search` ;
+  - *Qualité MP3* : Meilleure (VBR, défaut), 192 kbit/s, 128 kbit/s → envoyée en `quality` à `POST /api/downloads`.
 
 ### Cookies YouTube (optionnel)
 

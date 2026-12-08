@@ -35,7 +35,7 @@ test('GET /api/search : validation et bornes', async () => {
   assert.equal((await app.inject('/api/search?q=a&n=500')).statusCode, 400);
   const ok = await app.inject('/api/search?q=daft&n=3');
   assert.equal(ok.statusCode, 200);
-  assert.deepEqual(ok.json().items, [{ id: 'a', title: 'daft', n: 3 }]);
+  assert.deepEqual(ok.json().items, [{ id: 'a', title: 'daft', n: 3, downloaded: false }]);
   assert.equal((await app.inject('/api/search?q=daft')).json().items[0].n, 10);
 });
 
@@ -156,4 +156,51 @@ test('page statique servie', async () => {
   const res = await app.inject('/');
   assert.equal(res.statusCode, 200);
   assert.match(res.body, /yt-downloader/);
+});
+
+test('DELETE /api/downloads/finished : retire done et error, garde queued et running, aucun fichier touché', async () => {
+  const releases = [];
+  const { app, dir, queue, config } = await setup(
+    (job) =>
+      new Promise((resolve) => {
+        // 1er job en erreur, 2e job réussi, 3e reste en cours, 4e reste en attente (concurrence 1)
+        releases.push((code) => resolve({ code }));
+      })
+  );
+  // Un MP3 présent sur le disque ne doit pas être supprimé
+  const outDir = config.downloadDir;
+  await fs.mkdir(outDir, { recursive: true });
+  const mp3 = path.join(outDir, 'garde.mp3');
+  await fs.writeFile(mp3, 'x');
+
+  const post = (u) => app.inject({ method: 'POST', url: '/api/downloads', payload: { url: u } });
+  await post('https://youtu.be/aaa');
+  await post('https://youtu.be/bbb');
+  await post('https://youtu.be/ccc');
+  await post('https://youtu.be/ddd');
+  await wait(20);
+  releases[0](1); // erreur
+  await wait(20);
+  releases[1](0); // done, le 3e démarre
+  await wait(20);
+
+  let jobs = queue.list();
+  assert.deepEqual(jobs.map((j) => j.status), ['error', 'done', 'running', 'queued']);
+
+  const res = await app.inject({ method: 'DELETE', url: '/api/downloads/finished' });
+  assert.equal(res.statusCode, 200);
+  assert.deepEqual(res.json(), { removed: 2 });
+
+  jobs = (await app.inject('/api/downloads')).json().jobs;
+  assert.deepEqual(jobs.map((j) => j.status), ['running', 'queued']);
+  assert.equal(await fs.readFile(mp3, 'utf8'), 'x');
+  assert.deepEqual(await fs.readdir(outDir), ['garde.mp3']);
+
+  // Rien à nettoyer ensuite
+  assert.deepEqual((await app.inject({ method: 'DELETE', url: '/api/downloads/finished' })).json(), { removed: 0 });
+
+  releases[2]?.(0);
+  await wait(20);
+  releases[3]?.(0);
+  await fs.rm(dir, { recursive: true, force: true });
 });

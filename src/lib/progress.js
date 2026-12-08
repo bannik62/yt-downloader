@@ -36,11 +36,14 @@ export function titleFromFile(file) {
   return base.replace(/\.[a-z0-9]{2,4}$/i, '').replace(/\s*\[[\w-]{6,}\]$/, '');
 }
 
-export function newJob(id, url, playlistEnd) {
+export function newJob(id, url, playlistEnd, quality = 'best', { videoId = null, force = false } = {}) {
   return {
     id,
     url,
     playlistEnd,
+    quality,
+    videoId,
+    force,
     status: 'queued',
     items: [],
     current: -1,

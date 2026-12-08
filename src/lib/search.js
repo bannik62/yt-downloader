@@ -3,7 +3,7 @@ import { buildSearchArgs } from './ytdlpArgs.js';
 import { redactText } from './redact.js';
 
 export const SEARCH_DEFAULT = 10;
-export const SEARCH_MAX = 25;
+export const SEARCH_MAX = 50;
 export const QUERY_MAX_LEN = 200;
 
 /** Borne N : entier 1..SEARCH_MAX, défaut SEARCH_DEFAULT. */

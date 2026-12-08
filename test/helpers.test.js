@@ -141,7 +141,8 @@ test('bornes de la recherche', () => {
   assert.equal(clampLimit(undefined), 10);
   assert.equal(clampLimit(0), 10);
   assert.equal(clampLimit(3), 3);
-  assert.equal(clampLimit(999), 25);
+  assert.equal(clampLimit(999), 50);
+  assert.equal(clampLimit(50), 50);
   assert.equal(validateQuery('  ').ok, false);
   assert.equal(validateQuery('x'.repeat(201)).ok, false);
   assert.deepEqual(validateQuery(' abc '), { ok: true, query: 'abc' });

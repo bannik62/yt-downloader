@@ -1,14 +1,33 @@
 import Fastify from 'fastify';
 import multipart from '@fastify/multipart';
 import fastifyStatic from '@fastify/static';
-import { loggerRedact } from './lib/redact.js';
+import { loggerRedact, redactText } from './lib/redact.js';
 import { validateYoutubeUrl } from './lib/urls.js';
 import { COOKIES_MAX_BYTES } from './lib/cookies.js';
 import { MAX_PLAYLIST_END } from './lib/config.js';
+import { AUDIO_QUALITIES, DEFAULT_QUALITY } from './lib/ytdlpArgs.js';
+import { RELAY_HEADERS, isValidVideoId, toNodeStream } from './lib/preview.js';
+import { listDownloadedIds, singleVideoId } from './lib/library.js';
 import { SEARCH_DEFAULT, SEARCH_MAX, QUERY_MAX_LEN, clampLimit, validateQuery } from './lib/search.js';
 
 function httpError(statusCode, message) {
   return Object.assign(new Error(message), { statusCode });
+}
+
+/**
+ * Repli : relaie le stdout de yt-dlp (`-o -`) au client. Pas de Range possible ici
+ * (flux séquentiel) : réponse 200 complète, sans Accept-Ranges.
+ */
+function sendPipeFallback(reply, preview, videoId, ac) {
+  const { stdout, kill } = preview.spawnPipe(videoId);
+  ac.signal.addEventListener('abort', kill, { once: true });
+  stdout.on('error', () => {
+    if (!reply.raw.headersSent) reply.code(502).send({ error: 'Pré-écoute impossible' });
+    else reply.raw.destroy();
+  });
+  reply.header('Cache-Control', 'no-store');
+  reply.header('Content-Type', 'audio/mp4');
+  return reply.send(stdout);
 }
 
 /**
@@ -22,7 +41,7 @@ function httpError(statusCode, message) {
  * @param {import('./lib/cookies.js').CookieStore} deps.cookies
  * @param {object|boolean} [deps.logger]
  */
-export async function buildApp({ config, search, queue, cookies, logger }) {
+export async function buildApp({ config, search, queue, cookies, preview, logger }) {
   const app = Fastify({
     logger:
       logger ??
@@ -32,8 +51,9 @@ export async function buildApp({ config, search, queue, cookies, logger }) {
 
   app.setErrorHandler((err, req, reply) => {
     const status = err.statusCode && err.statusCode >= 400 ? err.statusCode : 500;
-    if (status >= 500) req.log.error({ err: { type: err.name, message: err.message } }, 'erreur');
-    reply.code(status).send({ error: status >= 500 ? 'Erreur interne' : err.message });
+    const message = redactText(err.message);
+    if (status >= 500) req.log.error({ err: { type: err.name, message } }, 'erreur');
+    reply.code(status).send({ error: status >= 500 && !err.preview ? 'Erreur interne' : message });
   });
 
   await app.register(multipart, { limits: { fileSize: COOKIES_MAX_BYTES, files: 1, fields: 0 } });
@@ -59,8 +79,11 @@ export async function buildApp({ config, search, queue, cookies, logger }) {
       const v = validateQuery(req.query.q);
       if (!v.ok) throw httpError(400, v.error);
       const limit = clampLimit(req.query.n);
-      const items = await search(v.query, limit);
-      return { query: v.query, items };
+      const [items, downloaded] = await Promise.all([search(v.query, limit), listDownloadedIds(config.downloadDir)]);
+      return {
+        query: v.query,
+        items: items.map((item) => ({ ...item, downloaded: downloaded.has(item.id) }))
+      };
     }
   );
 
@@ -68,13 +91,21 @@ export async function buildApp({ config, search, queue, cookies, logger }) {
   app.post(
     '/api/downloads',
     {
+      // force : booléen strict (pas de conversion de "true" / 1).
+      preValidation: async (req) => {
+        if (req.body && typeof req.body === 'object' && 'force' in req.body && typeof req.body.force !== 'boolean') {
+          throw httpError(400, 'force doit être un booléen');
+        }
+      },
       schema: {
         body: {
           type: 'object',
           required: ['url'],
           properties: {
             url: { type: 'string' },
-            playlistEnd: { type: 'integer', minimum: 1, maximum: MAX_PLAYLIST_END }
+            playlistEnd: { type: 'integer', minimum: 1, maximum: MAX_PLAYLIST_END },
+            quality: { type: 'string', enum: Object.keys(AUDIO_QUALITIES), default: DEFAULT_QUALITY },
+            force: { type: 'boolean', default: false }
           }
         }
       }
@@ -82,17 +113,75 @@ export async function buildApp({ config, search, queue, cookies, logger }) {
     async (req, reply) => {
       const v = validateYoutubeUrl(req.body.url);
       if (!v.ok) throw httpError(400, v.error);
-      const job = queue.add({ url: v.url, playlistEnd: req.body.playlistEnd ?? config.playlistEnd });
+      const force = req.body.force ?? false;
+      // Anti-doublon : seulement pour une vidéo seule (pas pour les playlists).
+      const videoId = singleVideoId(v.url);
+      if (videoId) {
+        if (queue.hasActiveVideo(videoId)) {
+          return reply.code(409).send({ error: 'déjà en cours' });
+        }
+        if (!force && (await listDownloadedIds(config.downloadDir)).has(videoId)) {
+          return reply.code(409).send({ error: 'déjà téléchargé' });
+        }
+      }
+      const job = queue.add({
+        url: v.url,
+        playlistEnd: req.body.playlistEnd ?? config.playlistEnd,
+        quality: req.body.quality ?? DEFAULT_QUALITY,
+        videoId,
+        force
+      });
       return reply.code(202).send({ job });
     }
   );
 
   app.get('/api/downloads', async () => ({ jobs: queue.list() }));
 
+  // Retire les jobs terminés / en erreur de la file (ne supprime aucun MP3).
+  app.delete('/api/downloads/finished', async () => ({ removed: queue.clearFinished() }));
+
   app.get('/api/downloads/:id', async (req) => {
     const job = queue.get(req.params.id);
     if (!job) throw httpError(404, 'Téléchargement introuvable');
     return { job };
+  });
+
+  // --- Pré-écoute (rien n'est écrit sur le disque) ---
+  app.get('/api/preview/:videoId', async (req, reply) => {
+    const { videoId } = req.params;
+    if (!isValidVideoId(videoId)) throw httpError(400, 'Identifiant vidéo invalide');
+    if (!preview) throw httpError(503, 'Pré-écoute indisponible');
+
+    // Le client coupe → on annule la résolution yt-dlp et le fetch amont.
+    const ac = new AbortController();
+    // 'close' sur la requête entrante : émis quand le client coupe avant la fin de la réponse.
+    req.raw.on('close', () => {
+      if (!reply.raw.writableFinished) ac.abort();
+    });
+
+    let upstream;
+    try {
+      upstream = await preview.open(videoId, { range: req.headers.range, signal: ac.signal });
+    } catch (e) {
+      if (e.statusCode === 499) return reply.hijack();
+      // Repli si le proxy est impossible (résolution -g ou amont en échec) : yt-dlp en pipe vers un fichier temporaire.
+      if (preview.spawnPipe && e.statusCode !== 429) {
+        return sendPipeFallback(reply, preview, videoId, ac);
+      }
+      throw Object.assign(httpError(e.statusCode || 502, e.preview ? e.message : 'Pré-écoute impossible'), { preview: true });
+    }
+
+    reply.code(upstream.status);
+    for (const h of RELAY_HEADERS) {
+      const v = upstream.headers.get(h);
+      if (v) reply.header(h, v);
+    }
+    reply.header('Cache-Control', 'no-store');
+    if (upstream.status === 416 || !upstream.body) return reply.send();
+    const stream = toNodeStream(upstream.body);
+    stream.on('error', () => stream.destroy());
+    ac.signal.addEventListener('abort', () => stream.destroy(), { once: true });
+    return reply.send(stream);
   });
 
   // --- Cookies (un seul compte) ---

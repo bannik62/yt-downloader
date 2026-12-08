@@ -5,57 +5,286 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>yt-downloader</title>
   <style>
-    body { font: 16px system-ui, sans-serif; max-width: 42rem; margin: 2rem auto; padding: 0 1rem; }
+    body { font: 16px system-ui, sans-serif; max-width: 72rem; margin: 2rem auto; padding: 0 1rem; }
+    .columns { display: grid; grid-template-columns: 1fr 1fr; gap: 2rem; align-items: start; }
+    @media (max-width: 799px) { .columns { grid-template-columns: 1fr; } }
+    section { min-width: 0; }
     form { display: flex; gap: .5rem; }
-    input { flex: 1; padding: .5rem; }
-    li { margin: .5rem 0; }
+    input { flex: 1; min-width: 0; padding: .5rem; }
+    ul { list-style: none; padding: 0; }
+    li { margin: .5rem 0; padding: .25rem 0; border-bottom: 1px solid #eee; }
     img { vertical-align: middle; width: 80px; margin-right: .5rem; }
+    progress { width: 100%; height: 1rem; vertical-align: middle; }
+    .url { display: block; overflow-wrap: anywhere; }
     .err { color: #b00020; }
     small { color: #666; }
+    .col-head, .page-head { display: flex; justify-content: space-between; align-items: center; gap: .5rem; flex-wrap: wrap; }
+    .page-head h1 { margin: 0; }
+    .item { display: flex; align-items: baseline; gap: .5rem; flex-wrap: wrap; }
+    .play { font-size: .85rem; padding: .1rem .4rem; }
+    .badge { font-size: .8rem; color: #1b6b2a; border: 1px solid #1b6b2a; border-radius: .6rem; padding: 0 .4rem; }
+    dialog { border: 1px solid #ccc; border-radius: .5rem; padding: 1rem 1.25rem; max-width: 22rem; }
+    dialog::backdrop { background: rgba(0, 0, 0, .4); }
+    dialog label { display: block; margin: 1rem 0; }
+    dialog select { margin-left: .5rem; }
+    .dialog-actions { text-align: right; }
   </style>
 </head>
 <body>
-  <h1>yt-downloader</h1>
+  <header class="page-head">
+    <h1>yt-downloader</h1>
+    <button id="settings-btn" type="button" aria-haspopup="dialog">⚙ Paramètres</button>
+  </header>
   <p><small>Page provisoire — la PWA arrive plus tard.</small></p>
-  <form id="f">
-    <input id="q" placeholder="Recherche YouTube ou URL" required>
-    <button>Chercher</button>
-  </form>
-  <ul id="results"></ul>
-  <h2>Téléchargements</h2>
-  <ul id="jobs"></ul>
+
+  <dialog id="settings" aria-labelledby="settings-title">
+    <h2 id="settings-title">Paramètres</h2>
+    <label for="search-n">Nombre de résultats de recherche
+      <select id="search-n">
+        <option value="10">10</option>
+        <option value="20">20</option>
+        <option value="25">25</option>
+        <option value="50">50</option>
+      </select>
+    </label>
+    <label for="mp3-quality">Qualité MP3
+      <select id="mp3-quality">
+        <option value="best">Meilleure (VBR)</option>
+        <option value="192">192 kbit/s</option>
+        <option value="128">128 kbit/s</option>
+      </select>
+    </label>
+    <div class="dialog-actions"><button id="settings-close" type="button">Fermer</button></div>
+  </dialog>
+
+  <!-- Un seul lecteur audio partagé par tous les boutons ▶ de pré-écoute -->
+  <audio id="player" preload="none"></audio>
+  <main class="columns">
+    <section id="col-search">
+      <h2>Recherche YouTube</h2>
+      <form id="f">
+        <input id="q" placeholder="Recherche YouTube ou URL" required>
+        <button>Chercher</button>
+      </form>
+      <ul id="results"></ul>
+    </section>
+    <section id="col-downloads">
+      <div class="col-head">
+        <h2>Téléchargements</h2>
+        <button id="clear" type="button" title="Retire les téléchargements terminés ou en erreur de la liste (les MP3 restent sur le disque)">Nettoyer les terminés</button>
+      </div>
+      <ul id="jobs"></ul>
+    </section>
+  </main>
   <script>
     const $ = (id) => document.getElementById(id);
     const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    const clampPct = (v) => Math.max(0, Math.min(100, Number(v) || 0));
 
-    async function download(url) {
+    // --- Paramètres (localStorage) ---
+    const SEARCH_N_KEY = 'yt-downloader.searchResults';
+    const SEARCH_N_CHOICES = [10, 20, 25, 50];
+    function getSearchN() {
+      try {
+        const n = Number(localStorage.getItem(SEARCH_N_KEY));
+        return SEARCH_N_CHOICES.includes(n) ? n : 10;
+      } catch {
+        return 10;
+      }
+    }
+    const QUALITY_KEY = 'yt-downloader.mp3Quality';
+    const QUALITY_CHOICES = ['best', '192', '128'];
+    function getQuality() {
+      try {
+        const q = localStorage.getItem(QUALITY_KEY);
+        return QUALITY_CHOICES.includes(q) ? q : 'best';
+      } catch {
+        return 'best';
+      }
+    }
+    const mp3Quality = $('mp3-quality');
+    mp3Quality.onchange = () => {
+      try { localStorage.setItem(QUALITY_KEY, QUALITY_CHOICES.includes(mp3Quality.value) ? mp3Quality.value : 'best'); } catch {}
+    };
+
+    const settings = $('settings');
+    const searchN = $('search-n');
+    $('settings-btn').onclick = () => {
+      searchN.value = String(getSearchN());
+      mp3Quality.value = getQuality();
+      settings.showModal();
+    };
+    $('settings-close').onclick = () => settings.close();
+    // Clic sur le fond (le <dialog> lui-même, hors de son contenu) → fermer. Échap est géré nativement.
+    settings.addEventListener('click', (e) => { if (e.target === settings) settings.close(); });
+    searchN.onchange = () => {
+      const n = Number(searchN.value);
+      try { localStorage.setItem(SEARCH_N_KEY, String(SEARCH_N_CHOICES.includes(n) ? n : 10)); } catch {}
+    };
+
+    // --- Téléchargement ---
+    async function download(url, force = false) {
       const r = await fetch('/api/downloads', {
-        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url })
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ url, quality: getQuality(), force })
       });
       if (!r.ok) alert((await r.json()).error);
       refresh();
+    }
+
+    // --- Anti-doublon : badge « Déjà téléchargé » ---
+    const downloadedIds = new Set();
+
+    function resultButtonsHtml(i) {
+      const dl = downloadedIds.has(i.id);
+      return `${dl ? '<span class="badge">Déjà téléchargé</span>' : ''}
+         <button class="dl" data-url="${esc(i.url)}" data-force="${dl}">${dl ? 'Retélécharger' : 'Télécharger'}</button>`;
+    }
+
+    function syncResultBadges() {
+      for (const li of $('results').querySelectorAll('li[data-id]')) {
+        const slot = li.querySelector('.dl-slot');
+        const dl = downloadedIds.has(li.dataset.id);
+        if (slot.dataset.dl !== String(dl)) {
+          slot.innerHTML = resultButtonsHtml({ id: li.dataset.id, url: slot.dataset.url });
+          slot.dataset.dl = String(dl);
+        }
+      }
     }
 
     $('f').onsubmit = async (e) => {
       e.preventDefault();
       const q = $('q').value.trim();
       if (/^https?:\/\//i.test(q)) return download(q);
-      const r = await fetch('/api/search?q=' + encodeURIComponent(q));
+      const r = await fetch('/api/search?q=' + encodeURIComponent(q) + '&n=' + getSearchN());
       const data = await r.json();
       if (!r.ok) { $('results').innerHTML = `<li class="err">${esc(data.error)}</li>`; return; }
+      // Le serveur fait foi à chaque recherche (un MP3 supprimé du dossier redevient « Télécharger »).
+      for (const i of data.items) { if (i.downloaded) downloadedIds.add(i.id); else downloadedIds.delete(i.id); }
       $('results').innerHTML = data.items.map((i) =>
-        `<li><img src="${esc(i.thumbnail)}" alt=""><b>${esc(i.title)}</b> <small>${esc(i.channel)}</small>
-         <button data-url="${esc(i.url)}">MP3</button></li>`).join('');
+        `<li data-id="${esc(i.id)}"><img src="${esc(i.thumbnail)}" alt=""><b>${esc(i.title)}</b> <small>${esc(i.channel)}</small>
+         <button class="play" type="button" data-src="/api/preview/${esc(i.id)}" title="Pré-écouter" aria-label="Pré-écouter">▶</button>
+         <span class="dl-slot" data-url="${esc(i.url)}">${resultButtonsHtml(i)}</span></li>`).join('');
+      syncResultBadges();
+      syncPlayButtons();
     };
-    $('results').onclick = (e) => { if (e.target.dataset.url) download(e.target.dataset.url); };
+    $('results').onclick = (e) => {
+      const play = e.target.closest('button.play');
+      if (play) return togglePreview(play);
+      const dl = e.target.closest('button.dl');
+      if (dl) download(dl.dataset.url, dl.dataset.force === 'true');
+    };
+
+    // --- Lecteur audio partagé ---
+    const player = $('player');
+    let currentSrc = null;
+
+    function syncPlayButtons() {
+      for (const b of $('results').querySelectorAll('button.play')) {
+        const playing = b.dataset.src === currentSrc && !player.paused;
+        b.textContent = playing ? '⏸' : '▶';
+        b.setAttribute('aria-pressed', String(playing));
+      }
+    }
+    for (const ev of ['play', 'pause', 'ended']) player.addEventListener(ev, syncPlayButtons);
+
+    function togglePreview(btn) {
+      const src = btn.dataset.src;
+      if (src === currentSrc) {
+        if (player.paused) player.play().catch(() => {});
+        else player.pause();
+      } else {
+        currentSrc = src;
+        player.src = src; // nouvelle piste
+        player.play().catch(() => {});
+      }
+      syncPlayButtons();
+    }
+
+    // Erreur de lecture (ex. pré-écoute impossible) : on revient à ▶.
+    player.addEventListener('error', () => { currentSrc = null; syncPlayButtons(); });
+
+    // --- Colonne des téléchargements : mise à jour sans recréer les éléments ---
+    const jobNodes = new Map(); // job.id → <li>
+
+    function createJobNode(id) {
+      const li = document.createElement('li');
+      li.dataset.job = id;
+      li.innerHTML = `<div><b class="j-status"></b> <span class="j-pct"></span> — <small class="url"></small></div>
+        <progress max="100" value="0"></progress>
+        <div class="j-items"></div>
+        <div class="err j-error"></div>`;
+      jobNodes.set(id, li);
+      return li;
+    }
+
+    function updateItemNode(row, job, item) {
+      row.querySelector('.i-text').textContent =
+        `${item.title || '#' + item.index} : ${item.status} ${clampPct(item.percent)}%`;
+      row.querySelector('.i-error').textContent = item.error || '';
+    }
+
+    function updateJobNode(li, job) {
+      li.querySelector('.j-status').textContent = job.status;
+      li.querySelector('.j-pct').textContent = `${clampPct(job.percent)}%`;
+      li.querySelector('.url').textContent = job.url;
+      li.querySelector('progress').value = clampPct(job.percent);
+      li.querySelector('.j-error').textContent = job.error || '';
+
+      const box = li.querySelector('.j-items');
+      const rows = new Map([...box.children].map((r) => [r.dataset.item, r]));
+      let prev = null;
+      for (const item of job.items) {
+        const key = String(item.index);
+        let row = rows.get(key);
+        if (!row) {
+          row = document.createElement('div');
+          row.className = 'item';
+          row.dataset.item = key;
+          row.innerHTML = '<span class="i-text"></span> <span class="err i-error"></span>';
+        }
+        rows.delete(key);
+        updateItemNode(row, job, item);
+        const expected = prev ? prev.nextSibling : box.firstChild;
+        if (expected !== row) box.insertBefore(row, expected);
+        prev = row;
+      }
+      for (const r of rows.values()) r.remove();
+    }
+
+    function renderJobs(jobs) {
+      const list = $('jobs');
+      const seen = new Set();
+      let prev = null;
+      for (const job of jobs.slice().reverse()) {
+        seen.add(job.id);
+        const li = jobNodes.get(job.id) || createJobNode(job.id);
+        updateJobNode(li, job);
+        const expected = prev ? prev.nextSibling : list.firstChild;
+        if (expected !== li) list.insertBefore(li, expected);
+        prev = li;
+      }
+      for (const [id, li] of jobNodes) {
+        if (!seen.has(id)) { li.remove(); jobNodes.delete(id); }
+      }
+      // Jobs terminés : marque leurs vidéos comme téléchargées (badge mis à jour sans recharger).
+      for (const job of jobs) {
+        if (job.status === 'done' && job.videoId) downloadedIds.add(job.videoId);
+      }
+      syncResultBadges();
+      syncPlayButtons();
+    }
 
     async function refresh() {
-      const { jobs } = await (await fetch('/api/downloads')).json();
-      $('jobs').innerHTML = jobs.slice().reverse().map((j) =>
-        `<li>${esc(j.status)} ${j.percent}% — <small>${esc(j.url)}</small>
-         ${j.items.map((i) => `<div>${esc(i.title || '#' + i.index)} : ${esc(i.status)}${i.error ? ` <span class="err">${esc(i.error)}</span>` : ''}</div>`).join('')}
-         ${j.error ? `<div class="err">${esc(j.error)}</div>` : ''}</li>`).join('');
+      const r = await fetch('/api/downloads');
+      if (!r.ok) return;
+      renderJobs((await r.json()).jobs);
     }
+    $('clear').onclick = async () => {
+      await fetch('/api/downloads/finished', { method: 'DELETE' });
+      refresh();
+    };
+
     refresh(); setInterval(refresh, 2000);
   </script>
 </body>

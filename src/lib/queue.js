@@ -22,8 +22,8 @@ export class DownloadQueue {
     this.#log = log;
   }
 
-  add({ url, playlistEnd }) {
-    const job = newJob(randomUUID(), url, playlistEnd);
+  add({ url, playlistEnd, quality, videoId = null, force = false }) {
+    const job = newJob(randomUUID(), url, playlistEnd, quality, { videoId, force });
     this.#jobs.push(job);
     this.#trim();
     queueMicrotask(() => this.#pump());
@@ -37,6 +37,24 @@ export class DownloadQueue {
   get(id) {
     const job = this.#jobs.find((j) => j.id === id);
     return job ? publicJob(job) : null;
+  }
+
+  /** true si un job en attente ou en cours concerne cette vidéo seule. */
+  hasActiveVideo(videoId) {
+    return this.#jobs.some(
+      (j) => videoId && j.videoId === videoId && (j.status === 'queued' || j.status === 'running')
+    );
+  }
+
+  /**
+   * Retire de la file les jobs terminés (done, partial) ou en erreur.
+   * Ne touche ni aux jobs en attente/en cours, ni aux fichiers sur le disque.
+   * @returns {number} nombre de jobs retirés
+   */
+  clearFinished() {
+    const before = this.#jobs.length;
+    this.#jobs = this.#jobs.filter((j) => !['done', 'partial', 'error'].includes(j.status));
+    return before - this.#jobs.length;
   }
 
   /** Garde les `maxJobs` derniers jobs (jamais un job en cours ou en attente). */
