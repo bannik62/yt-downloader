@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>yt-downloader</title>
+  <style>
+    body { font: 16px system-ui, sans-serif; max-width: 42rem; margin: 2rem auto; padding: 0 1rem; }
+    form { display: flex; gap: .5rem; }
+    input { flex: 1; padding: .5rem; }
+    li { margin: .5rem 0; }
+    img { vertical-align: middle; width: 80px; margin-right: .5rem; }
+    .err { color: #b00020; }
+    small { color: #666; }
+  </style>
+</head>
+<body>
+  <h1>yt-downloader</h1>
+  <p><small>Page provisoire — la PWA arrive plus tard.</small></p>
+  <form id="f">
+    <input id="q" placeholder="Recherche YouTube ou URL" required>
+    <button>Chercher</button>
+  </form>
+  <ul id="results"></ul>
+  <h2>Téléchargements</h2>
+  <ul id="jobs"></ul>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+    async function download(url) {
+      const r = await fetch('/api/downloads', {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url })
+      });
+      if (!r.ok) alert((await r.json()).error);
+      refresh();
+    }
+
+    $('f').onsubmit = async (e) => {
+      e.preventDefault();
+      const q = $('q').value.trim();
+      if (/^https?:\/\//i.test(q)) return download(q);
+      const r = await fetch('/api/search?q=' + encodeURIComponent(q));
+      const data = await r.json();
+      if (!r.ok) { $('results').innerHTML = `<li class="err">${esc(data.error)}</li>`; return; }
+      $('results').innerHTML = data.items.map((i) =>
+        `<li><img src="${esc(i.thumbnail)}" alt=""><b>${esc(i.title)}</b> <small>${esc(i.channel)}</small>
+         <button data-url="${esc(i.url)}">MP3</button></li>`).join('');
+    };
+    $('results').onclick = (e) => { if (e.target.dataset.url) download(e.target.dataset.url); };
+
+    async function refresh() {
+      const { jobs } = await (await fetch('/api/downloads')).json();
+      $('jobs').innerHTML = jobs.slice().reverse().map((j) =>
+        `<li>${esc(j.status)} ${j.percent}% — <small>${esc(j.url)}</small>
+         ${j.items.map((i) => `<div>${esc(i.title || '#' + i.index)} : ${esc(i.status)}${i.error ? ` <span class="err">${esc(i.error)}</span>` : ''}</div>`).join('')}
+         ${j.error ? `<div class="err">${esc(j.error)}</div>` : ''}</li>`).join('');
+    }
+    refresh(); setInterval(refresh, 2000);
+  </script>
+</body>
+</html>

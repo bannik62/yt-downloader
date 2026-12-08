@@ -23,3 +23,81 @@ PWA (Svelte) -> serveur local Fastify -> recherche (yt-dlp) / téléchargement (
 
 ## Sécurité
 - Ne jamais committer `cookies*.txt` ni `.env` (exclus par le `.gitignore`).
+
+---
+
+# yt-downloader
+
+Downloader YouTube → MP3 local et indépendant (yt-dlp + ffmpeg), serveur Node.js (Fastify).
+Pas de VPS, pas de proxy : tout tourne sur ta machine.
+
+## Dev
+
+Prérequis : **Node.js ≥ 20**, **yt-dlp** et **ffmpeg** (avec ffprobe).
+
+Les binaires sont cherchés d'abord dans `bin/` (à côté de l'exécutable, ou à la racine du projet en dev),
+sinon dans le `PATH`.
+
+```bash
+# Debian/Ubuntu/WSL
+sudo apt install ffmpeg
+# yt-dlp : binaire récent dans bin/ (recommandé, le paquet apt est souvent trop vieux)
+curl -L https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux -o bin/yt-dlp
+chmod +x bin/yt-dlp
+
+npm install
+npm test          # tests node:test, sans réseau
+npm run dev       # node --watch, http://127.0.0.1:3939
+npm start         # sans watch
+```
+
+### Configuration (variables d'environnement)
+
+| Variable | Défaut | Rôle |
+|---|---|---|
+| `PORT` | `3939` | Port HTTP |
+| `YTD_LAN` | désactivé | `1` : écoute sur `0.0.0.0` (téléphone sur le même Wi-Fi). **Aucune authentification** : à n'utiliser que sur un réseau de confiance |
+| `YTD_DOWNLOAD_DIR` | `~/Music/yt-downloader` | Dossier des MP3 |
+| `YTD_DATA_DIR` | `~/.local/share/yt-downloader` (`%APPDATA%\yt-downloader` sous Windows) | Données de l'appli (cookies) |
+| `YTD_CONCURRENCY` | `1` | Téléchargements simultanés (1..4) |
+| `YTD_PLAYLIST_END` | `10` | Titres max par playlist (1..50) |
+| `LOG_LEVEL` | `info` | Niveau de log |
+
+Exemple : `YTD_LAN=1 PORT=4000 npm run dev`
+
+### API
+
+| Route | Rôle |
+|---|---|
+| `GET /api/search?q=…&n=10` | Recherche YouTube (n : 1..25). Renvoie `id, title, duration, channel, thumbnail, url` |
+| `POST /api/downloads` `{ "url": "…", "playlistEnd": 10 }` | Ajoute un MP3 / une playlist à la file (202). `playlistEnd` optionnel (1..50, défaut 10) |
+| `GET /api/downloads` | File et progression (polling). Par titre : `status`, `percent`, `error` lisible |
+| `GET /api/downloads/:id` | Un téléchargement |
+| `GET /api/account/cookies` | `{ present, updatedAt }` |
+| `POST /api/account/cookies` | Envoie un `cookies.txt` (Netscape) : multipart (champ fichier) ou corps `text/plain` — 512 Ko max |
+| `DELETE /api/account/cookies` | Supprime le cookies.txt |
+
+```bash
+curl 'localhost:3939/api/search?q=daft+punk&n=3'
+curl -XPOST localhost:3939/api/downloads -H 'content-type: application/json' \
+  -d '{"url":"https://www.youtube.com/watch?v=jNQXAC9IVRw"}'
+curl localhost:3939/api/downloads
+curl -F file=@cookies.txt localhost:3939/api/account/cookies
+```
+
+### Cookies YouTube (optionnel)
+
+Si YouTube répond « Sign in to confirm you're not a bot », exporte un `cookies.txt` (format Netscape)
+d'un compte YouTube **secondaire** avec une extension de navigateur, puis envoie-le via `POST /api/account/cookies`.
+Il est stocké dans le dossier de données (permissions 600), jamais loggé, et yt-dlp travaille sur une copie temporaire.
+
+### Structure
+
+```
+src/index.js        démarrage
+src/app.js          routes Fastify
+src/lib/            config, binaires, args yt-dlp, recherche, file, cookies, masquage des secrets
+public/             page provisoire (la PWA viendra plus tard)
+test/               tests node:test
+bin/                yt-dlp / ffmpeg embarqués (ignorés par git)
+```

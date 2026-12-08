@@ -21,3 +21,12 @@ downloads/
 *.mp4
 *.webm
 *.m4a
+
+# Binaires embarqués (téléchargés à part)
+bin/*
+!bin/.gitkeep
+
+# Données locales
+cookies.txt
+*cookies*.txt
+data/
