@@ -34,3 +34,22 @@ test('openBrowser : spawn injecté, ne lève jamais', () => {
     false
   );
 });
+
+test('Electron : options de fenêtre (1100x800, sans menu) et URL locale', async () => {
+  const { windowOptions, appUrl, isInternalUrl, isSafeExternalUrl } = await import('../src/lib/electronWindow.js');
+  const o = windowOptions();
+  assert.equal(o.width, 1100);
+  assert.equal(o.height, 800);
+  assert.equal(o.autoHideMenuBar, true);
+  assert.equal(o.webPreferences.nodeIntegration, false);
+  assert.equal(appUrl(3939), 'http://127.0.0.1:3939');
+  assert.equal(appUrl(4000), 'http://127.0.0.1:4000');
+
+  const local = appUrl(3939);
+  assert.equal(isInternalUrl('http://127.0.0.1:3939/api/preview/x', local), true);
+  assert.equal(isInternalUrl('https://www.youtube.com/watch?v=x', local), false);
+  assert.equal(isInternalUrl('pas une url', local), false);
+  assert.equal(isSafeExternalUrl('https://www.youtube.com/'), true);
+  assert.equal(isSafeExternalUrl('file:///C:/Windows'), false);
+  assert.equal(isSafeExternalUrl('javascript:alert(1)'), false);
+});

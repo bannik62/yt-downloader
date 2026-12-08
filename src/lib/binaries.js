@@ -12,7 +12,9 @@ function isFile(p) {
 
 /**
  * Cherche un binaire (yt-dlp, ffmpeg) :
- *  - exécutable empaqueté : 1. à côté de l'exécutable (yt-dlp.exe, ffmpeg.exe sous Windows)
+ *  - exécutable empaqueté : 1. à côté de l'exécutable (yt-dlp.exe, ffmpeg.exe sous Windows ;
+ *    version portable Electron : dossier de l'exe donné par PORTABLE_EXECUTABLE_DIR, car process.execPath
+ *    pointe alors vers une copie extraite dans un dossier temporaire)
  *    2. <dossier de l'exécutable>/bin
  *  - en dev : <racine du projet>/bin
  *    3. `extraDirs` (ex. %LOCALAPPDATA%\yt-downloader\bin, où l'exécutable télécharge yt-dlp/ffmpeg)
@@ -29,12 +31,13 @@ export function resolveBinary(
     platform = process.platform,
     exists = isFile,
     packaged = isPackaged(),
-    extraDirs = []
+    extraDirs = [],
+    env = process.env
   } = {}
 ) {
   const pth = pathFor(platform);
   const file = platform === 'win32' ? `${name}.exe` : name;
-  const execDir = pth.dirname(execPath);
+  const execDir = env.PORTABLE_EXECUTABLE_DIR || pth.dirname(execPath);
   const dirs = packaged ? [execDir, pth.join(execDir, 'bin'), ...extraDirs] : [pth.join(projectRoot, 'bin')];
   for (const dir of dirs) {
     const candidate = pth.join(dir, file);

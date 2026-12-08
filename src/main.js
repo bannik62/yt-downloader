@@ -19,6 +19,9 @@ import { openBrowser, shouldOpenBrowser } from './lib/browser.js';
  * @param {Map<string, {type: string, data: Buffer}>} [o.embeddedPublic]  public/ embarqué (exécutable)
  * @param {boolean} [o.packaged]  mode exécutable unique (ouvre le navigateur, messages simples)
  * @param {typeof fetch} [o.fetchImpl]  fetch utilisé pour télécharger yt-dlp/ffmpeg (tests)
+ * @param {boolean} [o.openUi]  false : n'ouvre pas le navigateur (mode Electron : sa propre fenêtre)
+ * @param {boolean} [o.exitOnListenError]  false : en cas d'échec de app.listen, relance l'erreur au lieu de process.exit
+ * @param {string} [o.logLevel]  niveau de log Fastify (ex. 'silent')
  */
 export async function main({
   env = process.env,
@@ -26,9 +29,13 @@ export async function main({
   packaged = isPackaged(),
   embeddedPublic,
   procs = processes,
-  fetchImpl = fetch
+  fetchImpl = fetch,
+  openUi = true,
+  exitOnListenError = true,
+  logLevel
 } = {}) {
   const config = loadConfig(env, { platform });
+  if (logLevel) config.logLevel = logLevel;
   // Exécutable Windows : yt-dlp/ffmpeg introuvables → téléchargés dans %LOCALAPPDATA%\yt-downloader\bin au premier lancement.
   const binDir = pathFor(platform).join(config.dataDir, 'bin');
   const resolveOpts = { platform, packaged, extraDirs: packaged ? [binDir] : [] };
@@ -95,7 +102,7 @@ export async function main({
     embeddedPublic
   });
 
-  installShutdown({
+  const { shutdown } = installShutdown({
     app,
     procs,
     hooks: [() => queue.close()],
@@ -110,6 +117,7 @@ export async function main({
       err.code === 'EADDRINUSE'
         ? `Le port ${config.port} est déjà utilisé (yt-downloader est peut-être déjà lancé). Changez-le avec la variable PORT.`
         : `Démarrage impossible : ${err.message}`;
+    if (!exitOnListenError) throw Object.assign(err, { userMessage: msg });
     console.error(msg);
     // Double-clic sous Windows : on laisse le temps de lire le message avant la fermeture de la fenêtre.
     if (packaged && platform === 'win32') await new Promise((r) => setTimeout(r, 8000));
@@ -135,6 +143,6 @@ export async function main({
       console.log('Premier lancement : téléchargement de yt-dlp et ffmpeg (environ 130 Mo, une seule fois)…');
     }
   }
-  if (shouldOpenBrowser({ packaged, env })) openBrowser(url, { platform });
-  return { app, config, tools, url, setup, setupDone };
+  if (openUi && shouldOpenBrowser({ packaged, env })) openBrowser(url, { platform });
+  return { app, config, tools, url, setup, setupDone, shutdown };
 }
