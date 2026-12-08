@@ -15,6 +15,7 @@ function isFile(p) {
  *  - exécutable empaqueté : 1. à côté de l'exécutable (yt-dlp.exe, ffmpeg.exe sous Windows)
  *    2. <dossier de l'exécutable>/bin
  *  - en dev : <racine du projet>/bin
+ *    3. `extraDirs` (ex. %LOCALAPPDATA%\yt-downloader\bin, où l'exécutable télécharge yt-dlp/ffmpeg)
  *  - puis le PATH (le nom nu est résolu au moment du spawn).
  * Plateforme, chemins et détection du mode empaqueté sont injectables pour les tests.
  *
@@ -27,13 +28,14 @@ export function resolveBinary(
     projectRoot = PROJECT_ROOT,
     platform = process.platform,
     exists = isFile,
-    packaged = isPackaged()
+    packaged = isPackaged(),
+    extraDirs = []
   } = {}
 ) {
   const pth = pathFor(platform);
   const file = platform === 'win32' ? `${name}.exe` : name;
   const execDir = pth.dirname(execPath);
-  const dirs = packaged ? [execDir, pth.join(execDir, 'bin')] : [pth.join(projectRoot, 'bin')];
+  const dirs = packaged ? [execDir, pth.join(execDir, 'bin'), ...extraDirs] : [pth.join(projectRoot, 'bin')];
   for (const dir of dirs) {
     const candidate = pth.join(dir, file);
     if (exists(candidate)) return { path: candidate, fromBin: true };
@@ -46,4 +48,15 @@ export function resolveTools(opts) {
     ytdlp: resolveBinary('yt-dlp', opts),
     ffmpeg: resolveBinary('ffmpeg', opts)
   };
+}
+
+/** Vrai si `name` (yt-dlp, ffmpeg) existe dans un dossier du PATH. */
+export function isOnPath(name, { env = process.env, platform = process.platform, exists = isFile } = {}) {
+  const pth = pathFor(platform);
+  const file = platform === 'win32' ? `${name}.exe` : name;
+  const raw = platform === 'win32' ? env.Path ?? env.PATH ?? '' : env.PATH ?? '';
+  return raw
+    .split(pth.delimiter)
+    .filter(Boolean)
+    .some((dir) => exists(pth.join(dir, file)));
 }

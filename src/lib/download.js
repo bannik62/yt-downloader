@@ -1,4 +1,5 @@
-// Outils de téléchargement vérifié, en Node pur (pas de curl, unzip, tar ni bash).
+// Téléchargement vérifié (SHA-256), en Node pur (pas de curl, unzip, tar ni bash).
+// Partagé par les scripts de build (scripts/*.js) et par l'exécutable (src/lib/binfetch.js).
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -44,19 +45,22 @@ export async function sha256File(file) {
 /**
  * Télécharge `url` vers `dest` (fichier .part puis renommage) en calculant le SHA-256 au vol.
  * Si `expectedSha256` est fourni et ne correspond pas : fichier supprimé + ChecksumError.
+ * `onProgress({ received, total })` : appelé à chaque morceau reçu (`total` = null si Content-Length absent).
  * @returns {Promise<{ sha256: string, size: number }>}
  */
-export async function downloadFile(url, dest, { expectedSha256, fetchImpl = fetch, timeoutMs = 15 * 60_000, label = url } = {}) {
+export async function downloadFile(url, dest, { expectedSha256, fetchImpl = fetch, timeoutMs = 15 * 60_000, label = url, onProgress } = {}) {
   const res = await fetchImpl(url, { signal: AbortSignal.timeout(timeoutMs), redirect: 'follow' });
   if (!res.ok || !res.body) throw new Error(`HTTP ${res.status} pour ${url}`);
   await fsp.mkdir(path.dirname(dest), { recursive: true });
   const part = `${dest}.part`;
   const hash = crypto.createHash('sha256');
   let size = 0;
+  const total = Number(res.headers.get('content-length')) || null;
   const meter = new Transform({
     transform(chunk, _enc, cb) {
       hash.update(chunk);
       size += chunk.length;
+      onProgress?.({ received: size, total });
       cb(null, chunk);
     }
   });

@@ -1,7 +1,8 @@
 import { PassThrough } from 'node:stream';
 import { buildApp } from './app.js';
-import { loadConfig } from './lib/config.js';
-import { resolveTools } from './lib/binaries.js';
+import { loadConfig, pathFor } from './lib/config.js';
+import { isOnPath, resolveBinary, resolveTools } from './lib/binaries.js';
+import { createSetup } from './lib/setup.js';
 import { CookieStore } from './lib/cookies.js';
 import { DownloadQueue } from './lib/queue.js';
 import { createYtdlpRunner } from './lib/runner.js';
@@ -17,16 +18,21 @@ import { openBrowser, shouldOpenBrowser } from './lib/browser.js';
  * @param {object} [o]
  * @param {Map<string, {type: string, data: Buffer}>} [o.embeddedPublic]  public/ embarqué (exécutable)
  * @param {boolean} [o.packaged]  mode exécutable unique (ouvre le navigateur, messages simples)
+ * @param {typeof fetch} [o.fetchImpl]  fetch utilisé pour télécharger yt-dlp/ffmpeg (tests)
  */
 export async function main({
   env = process.env,
   platform = process.platform,
   packaged = isPackaged(),
   embeddedPublic,
-  procs = processes
+  procs = processes,
+  fetchImpl = fetch
 } = {}) {
   const config = loadConfig(env, { platform });
-  const tools = resolveTools({ platform, packaged });
+  // Exécutable Windows : yt-dlp/ffmpeg introuvables → téléchargés dans %LOCALAPPDATA%\yt-downloader\bin au premier lancement.
+  const binDir = pathFor(platform).join(config.dataDir, 'bin');
+  const resolveOpts = { platform, packaged, extraDirs: packaged ? [binDir] : [] };
+  const tools = resolveTools(resolveOpts);
   const cookies = new CookieStore(config.dataDir);
 
   const queue = new DownloadQueue({
@@ -38,6 +44,16 @@ export async function main({
       procs
     }),
     concurrency: config.concurrency
+  });
+
+  const setup = createSetup({
+    tools,
+    resolve: (name) => resolveBinary(name, resolveOpts),
+    onPath: (name) => isOnPath(name, { env, platform }),
+    binDir,
+    autoDownload: packaged && platform === 'win32',
+    fetchImpl,
+    log: (msg) => app.log.info(msg)
   });
 
   const preview = new PreviewService({
@@ -72,9 +88,10 @@ export async function main({
   const app = await buildApp({
     preview,
     config,
-    search: createSearch({ ytdlpPath: tools.ytdlp.path, procs }),
+    search: createSearch({ ytdlpPath: () => tools.ytdlp.path, procs }),
     queue,
     cookies,
+    setup,
     embeddedPublic
   });
 
@@ -99,6 +116,9 @@ export async function main({
     process.exit(1);
   }
 
+  // Le serveur est déjà joignable : le téléchargement éventuel se fait en arrière-plan (état : /api/setup/status).
+  const setupDone = setup.start();
+
   const url = `http://127.0.0.1:${config.port}`;
   app.log.info(
     {
@@ -111,7 +131,10 @@ export async function main({
   );
   if (packaged) {
     console.log(`yt-downloader : ${url}\nMP3 : ${config.downloadDir}\nCtrl+C ou fermez cette fenêtre pour quitter.`);
+    if (!setup.isReady()) {
+      console.log('Premier lancement : téléchargement de yt-dlp et ffmpeg (environ 130 Mo, une seule fois)…');
+    }
   }
   if (shouldOpenBrowser({ packaged, env })) openBrowser(url, { platform });
-  return { app, config, tools, url };
+  return { app, config, tools, url, setup, setupDone };
 }

@@ -76,6 +76,8 @@ Exemple : `YTD_LAN=1 PORT=4000 npm run dev`
 | `GET /api/downloads/:id` | Un téléchargement |
 | `GET /api/preview/:videoId` | Pré-écoute d'une vidéo (`videoId` : 11 caractères `[A-Za-z0-9_-]`, sinon 400). yt-dlp `-f bestaudio[ext=m4a]/bestaudio -g` donne l'URL directe (cookies utilisés s'ils sont configurés), gardée en cache mémoire 5 min (moins si l'URL expire avant). Le serveur relaie le flux en proxy en transmettant `Range` : 200 / 206 (+ `Content-Range`), 416 si la plage est invalide. Si l'amont répond 403, le cache est invalidé et la résolution est refaite une fois. Rien n'est écrit sur le disque. 3 résolutions yt-dlp simultanées max (au-delà 429, sans repli), timeout 30 s. **Repli** si le proxy est impossible (résolution `-g` en échec, amont injoignable ou refus persistant) : yt-dlp `-o -` envoie le flux sur stdout, relayé au client (200, sans Range donc sans seek). 502 si le repli échoue aussi |
 | `DELETE /api/downloads/finished` | Retire de la file les téléchargements terminés ou en erreur (`{ "removed": n }`). Ne touche pas aux jobs en attente/en cours ni aux MP3 sur le disque |
+| `GET /api/setup/status` | Préparation de yt-dlp/ffmpeg (exécutable Windows, premier lancement) : `{ status: "ready" \| "downloading" \| "error", current, step, steps, phase, received, total, percent, error }`. Hors exécutable, toujours `ready` |
+| `POST /api/setup/retry` | Relance le téléchargement après une erreur (202 + état ; 200 si rien à relancer) |
 | `GET /api/account/cookies` | `{ present, updatedAt }` |
 | `POST /api/account/cookies` | Envoie un `cookies.txt` (Netscape) : multipart (champ fichier) ou corps `text/plain` — 512 Ko max |
 | `DELETE /api/account/cookies` | Supprime le cookies.txt |
@@ -108,7 +110,7 @@ Il est stocké dans le dossier de données (permissions 600), jamais loggé, et 
 ```
 src/index.js        démarrage (src/main.js : assemblage ; src/exe-entry.js : point d'entrée de l'exécutable)
 src/app.js          routes Fastify
-src/lib/            config, binaires, args yt-dlp, recherche, file, cookies, masquage des secrets
+src/lib/            config, binaires, setup/binfetch (téléchargement vérifié de yt-dlp/ffmpeg), args yt-dlp, recherche, file, cookies, masquage des secrets
 public/             page provisoire (la PWA viendra plus tard)
 scripts/            fetch-binaries.js (yt-dlp.exe + ffmpeg.exe vérifiés), build-exe.js (exécutable Windows)
 test/               tests node:test
@@ -132,5 +134,17 @@ dist/win/yt-downloader.exe
 `dist/win/` contient `yt-downloader.exe`, `yt-dlp.exe` et `ffmpeg.exe` : garde les trois dans le même dossier.
 Ctrl+C ou la fermeture de la fenêtre arrête aussi les téléchargements en cours.
 L'exécutable n'est pas signé : Windows SmartScreen / l'antivirus peut le signaler (« Informations complémentaires » → « Exécuter quand même »).
+
+**Option A bis — exécutable seul pour la diffusion** :
+
+```bash
+npm run build:release    # produit uniquement dist/release/yt-downloader.exe (~92 Mo), sans yt-dlp.exe ni ffmpeg.exe
+```
+
+Au premier lancement, l'exécutable télécharge lui-même yt-dlp.exe et ffmpeg.exe (~130 Mo, mêmes sources et même
+vérification SHA-256 que `fetch-binaries`) dans `%LOCALAPPDATA%\yt-downloader\bin`, sauf s'ils sont déjà à côté de lui ou dans le PATH
+(ordre de recherche : à côté de l'exe, `%LOCALAPPDATA%\yt-downloader\bin`, PATH). Pendant ce temps la page est disponible mais recherche,
+téléchargement et pré-écoute sont désactivés (503 côté API). Voir `docs/RELEASE-NOTES-v0.1.0.md`.
+Mise à jour de yt-dlp : rien d'automatique ; `updateYtDlp()` (`src/lib/binfetch.js`) le retélécharge à la demande.
 
 **Option B — installeur Inno Setup** : à venir.

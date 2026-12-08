@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import AdmZip from 'adm-zip';
 import { FFMPEG_SOURCES, YTDLP_BASE, fetchBinaries } from '../scripts/fetch-binaries.js';
-import { ChecksumError, parseChecksums, parseSingleChecksum } from '../scripts/lib/download.js';
+import { ChecksumError, parseChecksums, parseSingleChecksum } from '../src/lib/download.js';
 import { stripSignature } from '../scripts/build-exe.js';
 
 const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
