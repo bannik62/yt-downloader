@@ -85,3 +85,23 @@ test('détection du mode empaqueté : process.pkg, Node SEA, sinon non', () => {
   assert.equal(isPackaged({ proc: {}, getSea: () => { throw new Error('x'); } }), false);
   assert.equal(isPackaged(), false); // sous node --test on n'est pas empaqueté
 });
+
+test('isPackaged : Electron empaqueté = mode exe ; Electron en dev (defaultApp) = non', () => {
+  assert.equal(isPackaged({ proc: { versions: { electron: '45.0.0' } }, getSea: () => null }), true);
+  assert.equal(isPackaged({ proc: { versions: { electron: '45.0.0' }, defaultApp: true }, getSea: () => null }), false);
+  assert.equal(isPackaged({ proc: { versions: { node: '24.0.0' } }, getSea: () => null }), false);
+});
+
+test('resolveBinary : version portable Electron → dossier de l’exe (PORTABLE_EXECUTABLE_DIR)', () => {
+  const only = (...files) => (p) => files.includes(p);
+  const base = {
+    platform: 'win32',
+    packaged: true,
+    execPath: 'C:\\Users\\Y\\AppData\\Local\\Temp\\3X\\yt-downloader.exe', // copie extraite
+    env: { PORTABLE_EXECUTABLE_DIR: 'D:\\Outils' }
+  };
+  assert.deepEqual(resolveBinary('yt-dlp', { ...base, exists: only('D:\\Outils\\yt-dlp.exe') }), {
+    path: 'D:\\Outils\\yt-dlp.exe',
+    fromBin: true
+  });
+});

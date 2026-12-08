@@ -135,11 +135,15 @@ dist/win/yt-downloader.exe
 Ctrl+C ou la fermeture de la fenêtre arrête aussi les téléchargements en cours.
 L'exécutable n'est pas signé : Windows SmartScreen / l'antivirus peut le signaler (« Informations complémentaires » → « Exécuter quand même »).
 
-**Option A bis — exécutable seul pour la diffusion** :
+**Option A bis — exécutable seul pour la diffusion (Electron, v0.1.1)** :
 
 ```bash
-npm run build:release    # produit uniquement dist/release/yt-downloader.exe (~92 Mo), sans yt-dlp.exe ni ffmpeg.exe
+npm run app              # fenêtre Electron en développement (Linux/Windows), sans construire d'exe
+npm run build:release    # produit uniquement dist/release/yt-downloader.exe (Electron portable x64, ~107 Mo), sans yt-dlp.exe ni ffmpeg.exe
 ```
+
+`build:release` utilise electron-builder (cible `portable`, x64) : depuis Linux, il télécharge Electron Windows, NSIS et 7-Zip au premier build
+(accès Internet). L'interface s'ouvre dans sa propre fenêtre ; fermer la fenêtre arrête le serveur. Détails : `docs/RELEASE-NOTES-v0.1.1.md`.
 
 Au premier lancement, l'exécutable télécharge lui-même yt-dlp.exe et ffmpeg.exe (~130 Mo, mêmes sources et même
 vérification SHA-256 que `fetch-binaries`) dans `%LOCALAPPDATA%\yt-downloader\bin`, sauf s'ils sont déjà à côté de lui ou dans le PATH

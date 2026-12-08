@@ -1,6 +1,6 @@
 {
   "name": "yt-downloader",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "Downloader YouTube → MP3 local (yt-dlp + ffmpeg), serveur Fastify",
   "type": "module",
@@ -14,7 +14,8 @@
     "fetch-binaries": "node scripts/fetch-binaries.js",
     "build:exe": "node scripts/build-exe.js",
     "build:win": "node scripts/build-exe.js",
-    "build:release": "node scripts/build-exe.js --release"
+    "build:release": "electron-builder --win portable --x64 && node scripts/clean-release.js",
+    "app": "electron ."
   },
   "dependencies": {
     "@fastify/multipart": "^9.0.0",
@@ -23,7 +24,43 @@
     "fastify": "^5.1.0"
   },
   "devDependencies": {
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0",
     "esbuild": "^0.28.2",
     "postject": "^1.0.0-alpha.6"
+  },
+  "main": "electron/main.cjs",
+  "build": {
+    "appId": "fr.codeurbase.yt-downloader",
+    "productName": "yt-downloader",
+    "directories": {
+      "output": "dist/release"
+    },
+    "files": [
+      "electron/**/*",
+      "src/**/*",
+      "public/**/*",
+      "package.json",
+      "!bin/**",
+      "!dist/**",
+      "!test/**",
+      "!docs/**",
+      "!scripts/**"
+    ],
+    "asar": true,
+    "win": {
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "signAndEditExecutable": false
+    },
+    "portable": {
+      "artifactName": "yt-downloader.exe"
+    }
   }
 }
