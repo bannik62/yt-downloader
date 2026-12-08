@@ -19,7 +19,7 @@ export const DEFAULT_QUALITY = 'best';
  * @param {object} o
  * @param {'best'|'192'|'128'} [o.quality]
  */
-export function buildDownloadArgs({ url, outputDir, playlistEnd, cookiesPath, ffmpegPath, quality = DEFAULT_QUALITY }) {
+export function buildDownloadArgs({ url, outputDir, playlistEnd, cookiesPath, ffmpegPath, quality = DEFAULT_QUALITY, force = false }) {
   const args = [
     '-x',
     '--audio-format',
@@ -37,6 +37,7 @@ export function buildDownloadArgs({ url, outputDir, playlistEnd, cookiesPath, ff
     '-o',
     '%(title).150B [%(id)s].%(ext)s'
   ];
+  if (force) args.push('--force-overwrites');
   if (cookiesPath) args.push('--cookies', cookiesPath);
   if (ffmpegPath) args.push('--ffmpeg-location', path.dirname(ffmpegPath));
   args.push('--', url);

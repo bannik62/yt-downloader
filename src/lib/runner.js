@@ -34,6 +34,7 @@ export function createYtdlpRunner({ ytdlp, ffmpeg, cookies, outputDir }) {
             outputDir,
             playlistEnd: job.playlistEnd,
             quality: job.quality,
+            force: job.force,
             cookiesPath: cookiesPath ?? undefined,
             ffmpegPath: ffmpeg.fromBin ? ffmpeg.path : undefined
           });

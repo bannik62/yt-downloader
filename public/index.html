@@ -22,6 +22,7 @@
     .page-head h1 { margin: 0; }
     .item { display: flex; align-items: baseline; gap: .5rem; flex-wrap: wrap; }
     .play { font-size: .85rem; padding: .1rem .4rem; }
+    .badge { font-size: .8rem; color: #1b6b2a; border: 1px solid #1b6b2a; border-radius: .6rem; padding: 0 .4rem; }
     dialog { border: 1px solid #ccc; border-radius: .5rem; padding: 1rem 1.25rem; max-width: 22rem; }
     dialog::backdrop { background: rgba(0, 0, 0, .4); }
     dialog label { display: block; margin: 1rem 0; }
@@ -122,12 +123,33 @@
     };
 
     // --- Téléchargement ---
-    async function download(url) {
+    async function download(url, force = false) {
       const r = await fetch('/api/downloads', {
-        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url, quality: getQuality() })
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ url, quality: getQuality(), force })
       });
       if (!r.ok) alert((await r.json()).error);
       refresh();
+    }
+
+    // --- Anti-doublon : badge « Déjà téléchargé » ---
+    const downloadedIds = new Set();
+
+    function resultButtonsHtml(i) {
+      const dl = downloadedIds.has(i.id);
+      return `${dl ? '<span class="badge">Déjà téléchargé</span>' : ''}
+         <button class="dl" data-url="${esc(i.url)}" data-force="${dl}">${dl ? 'Retélécharger' : 'Télécharger'}</button>`;
+    }
+
+    function syncResultBadges() {
+      for (const li of $('results').querySelectorAll('li[data-id]')) {
+        const slot = li.querySelector('.dl-slot');
+        const dl = downloadedIds.has(li.dataset.id);
+        if (slot.dataset.dl !== String(dl)) {
+          slot.innerHTML = resultButtonsHtml({ id: li.dataset.id, url: slot.dataset.url });
+          slot.dataset.dl = String(dl);
+        }
+      }
     }
 
     $('f').onsubmit = async (e) => {
@@ -137,16 +159,20 @@
       const r = await fetch('/api/search?q=' + encodeURIComponent(q) + '&n=' + getSearchN());
       const data = await r.json();
       if (!r.ok) { $('results').innerHTML = `<li class="err">${esc(data.error)}</li>`; return; }
+      // Le serveur fait foi à chaque recherche (un MP3 supprimé du dossier redevient « Télécharger »).
+      for (const i of data.items) { if (i.downloaded) downloadedIds.add(i.id); else downloadedIds.delete(i.id); }
       $('results').innerHTML = data.items.map((i) =>
-        `<li><img src="${esc(i.thumbnail)}" alt=""><b>${esc(i.title)}</b> <small>${esc(i.channel)}</small>
+        `<li data-id="${esc(i.id)}"><img src="${esc(i.thumbnail)}" alt=""><b>${esc(i.title)}</b> <small>${esc(i.channel)}</small>
          <button class="play" type="button" data-src="/api/preview/${esc(i.id)}" title="Pré-écouter" aria-label="Pré-écouter">▶</button>
-         <button data-url="${esc(i.url)}">MP3</button></li>`).join('');
+         <span class="dl-slot" data-url="${esc(i.url)}">${resultButtonsHtml(i)}</span></li>`).join('');
+      syncResultBadges();
       syncPlayButtons();
     };
     $('results').onclick = (e) => {
       const play = e.target.closest('button.play');
       if (play) return togglePreview(play);
-      if (e.target.dataset.url) download(e.target.dataset.url);
+      const dl = e.target.closest('button.dl');
+      if (dl) download(dl.dataset.url, dl.dataset.force === 'true');
     };
 
     // --- Lecteur audio partagé ---
@@ -241,6 +267,11 @@
       for (const [id, li] of jobNodes) {
         if (!seen.has(id)) { li.remove(); jobNodes.delete(id); }
       }
+      // Jobs terminés : marque leurs vidéos comme téléchargées (badge mis à jour sans recharger).
+      for (const job of jobs) {
+        if (job.status === 'done' && job.videoId) downloadedIds.add(job.videoId);
+      }
+      syncResultBadges();
       syncPlayButtons();
     }
 

@@ -22,8 +22,8 @@ export class DownloadQueue {
     this.#log = log;
   }
 
-  add({ url, playlistEnd, quality }) {
-    const job = newJob(randomUUID(), url, playlistEnd, quality);
+  add({ url, playlistEnd, quality, videoId = null, force = false }) {
+    const job = newJob(randomUUID(), url, playlistEnd, quality, { videoId, force });
     this.#jobs.push(job);
     this.#trim();
     queueMicrotask(() => this.#pump());
@@ -37,6 +37,13 @@ export class DownloadQueue {
   get(id) {
     const job = this.#jobs.find((j) => j.id === id);
     return job ? publicJob(job) : null;
+  }
+
+  /** true si un job en attente ou en cours concerne cette vidéo seule. */
+  hasActiveVideo(videoId) {
+    return this.#jobs.some(
+      (j) => videoId && j.videoId === videoId && (j.status === 'queued' || j.status === 'running')
+    );
   }
 
   /**

@@ -35,7 +35,7 @@ test('GET /api/search : validation et bornes', async () => {
   assert.equal((await app.inject('/api/search?q=a&n=500')).statusCode, 400);
   const ok = await app.inject('/api/search?q=daft&n=3');
   assert.equal(ok.statusCode, 200);
-  assert.deepEqual(ok.json().items, [{ id: 'a', title: 'daft', n: 3 }]);
+  assert.deepEqual(ok.json().items, [{ id: 'a', title: 'daft', n: 3, downloaded: false }]);
   assert.equal((await app.inject('/api/search?q=daft')).json().items[0].n, 10);
 });
 

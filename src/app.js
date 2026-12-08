@@ -7,6 +7,7 @@ import { COOKIES_MAX_BYTES } from './lib/cookies.js';
 import { MAX_PLAYLIST_END } from './lib/config.js';
 import { AUDIO_QUALITIES, DEFAULT_QUALITY } from './lib/ytdlpArgs.js';
 import { RELAY_HEADERS, isValidVideoId, toNodeStream } from './lib/preview.js';
+import { listDownloadedIds, singleVideoId } from './lib/library.js';
 import { SEARCH_DEFAULT, SEARCH_MAX, QUERY_MAX_LEN, clampLimit, validateQuery } from './lib/search.js';
 
 function httpError(statusCode, message) {
@@ -78,8 +79,11 @@ export async function buildApp({ config, search, queue, cookies, preview, logger
       const v = validateQuery(req.query.q);
       if (!v.ok) throw httpError(400, v.error);
       const limit = clampLimit(req.query.n);
-      const items = await search(v.query, limit);
-      return { query: v.query, items };
+      const [items, downloaded] = await Promise.all([search(v.query, limit), listDownloadedIds(config.downloadDir)]);
+      return {
+        query: v.query,
+        items: items.map((item) => ({ ...item, downloaded: downloaded.has(item.id) }))
+      };
     }
   );
 
@@ -87,6 +91,12 @@ export async function buildApp({ config, search, queue, cookies, preview, logger
   app.post(
     '/api/downloads',
     {
+      // force : booléen strict (pas de conversion de "true" / 1).
+      preValidation: async (req) => {
+        if (req.body && typeof req.body === 'object' && 'force' in req.body && typeof req.body.force !== 'boolean') {
+          throw httpError(400, 'force doit être un booléen');
+        }
+      },
       schema: {
         body: {
           type: 'object',
@@ -94,7 +104,8 @@ export async function buildApp({ config, search, queue, cookies, preview, logger
           properties: {
             url: { type: 'string' },
             playlistEnd: { type: 'integer', minimum: 1, maximum: MAX_PLAYLIST_END },
-            quality: { type: 'string', enum: Object.keys(AUDIO_QUALITIES), default: DEFAULT_QUALITY }
+            quality: { type: 'string', enum: Object.keys(AUDIO_QUALITIES), default: DEFAULT_QUALITY },
+            force: { type: 'boolean', default: false }
           }
         }
       }
@@ -102,10 +113,23 @@ export async function buildApp({ config, search, queue, cookies, preview, logger
     async (req, reply) => {
       const v = validateYoutubeUrl(req.body.url);
       if (!v.ok) throw httpError(400, v.error);
+      const force = req.body.force ?? false;
+      // Anti-doublon : seulement pour une vidéo seule (pas pour les playlists).
+      const videoId = singleVideoId(v.url);
+      if (videoId) {
+        if (queue.hasActiveVideo(videoId)) {
+          return reply.code(409).send({ error: 'déjà en cours' });
+        }
+        if (!force && (await listDownloadedIds(config.downloadDir)).has(videoId)) {
+          return reply.code(409).send({ error: 'déjà téléchargé' });
+        }
+      }
       const job = queue.add({
         url: v.url,
         playlistEnd: req.body.playlistEnd ?? config.playlistEnd,
-        quality: req.body.quality ?? DEFAULT_QUALITY
+        quality: req.body.quality ?? DEFAULT_QUALITY,
+        videoId,
+        force
       });
       return reply.code(202).send({ job });
     }
