@@ -1,0 +1,20 @@
+{
+  "name": "yt-downloader",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Downloader YouTube → MP3 local (yt-dlp + ffmpeg), serveur Fastify",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node src/index.js",
+    "dev": "node --watch src/index.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@fastify/multipart": "^9.0.0",
+    "@fastify/static": "^11.0.0",
+    "fastify": "^5.1.0"
+  }
+}
