@@ -30,13 +30,6 @@ export function buildDownloadArgs({ url, outputDir, playlistEnd, cookiesPath, ff
     '--playlist-end',
     String(playlistEnd),
     '--newline',
-    // Chemin final de chaque MP3, sur une ligne `__FILE__:<chemin>` (après déplacement / conversion).
-    // --print active le mode silencieux : --no-quiet et --progress gardent la sortie de progression.
-    '--print',
-    'after_move:__FILE__:%(filepath)s',
-    '--no-simulate',
-    '--no-quiet',
-    '--progress',
     '--no-colors',
     '--windows-filenames',
     '-P',

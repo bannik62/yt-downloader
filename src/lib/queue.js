@@ -50,11 +50,6 @@ export class DownloadQueue {
     return before - this.#jobs.length;
   }
 
-  /** Job interne (avec les chemins de fichiers) — usage serveur uniquement, jamais renvoyé tel quel. */
-  getInternal(id) {
-    return this.#jobs.find((j) => j.id === id) ?? null;
-  }
-
   /** Garde les `maxJobs` derniers jobs (jamais un job en cours ou en attente). */
   #trim() {
     while (this.#jobs.length > this.#maxJobs) {

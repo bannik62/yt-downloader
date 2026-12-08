@@ -56,7 +56,7 @@
     <div class="dialog-actions"><button id="settings-close" type="button">Fermer</button></div>
   </dialog>
 
-  <!-- Un seul lecteur audio partagé par tous les boutons ▶ -->
+  <!-- Un seul lecteur audio partagé par tous les boutons ▶ de pré-écoute -->
   <audio id="player" preload="none"></audio>
   <main class="columns">
     <section id="col-search">
@@ -139,26 +139,30 @@
       if (!r.ok) { $('results').innerHTML = `<li class="err">${esc(data.error)}</li>`; return; }
       $('results').innerHTML = data.items.map((i) =>
         `<li><img src="${esc(i.thumbnail)}" alt=""><b>${esc(i.title)}</b> <small>${esc(i.channel)}</small>
+         <button class="play" type="button" data-src="/api/preview/${esc(i.id)}" title="Pré-écouter" aria-label="Pré-écouter">▶</button>
          <button data-url="${esc(i.url)}">MP3</button></li>`).join('');
+      syncPlayButtons();
     };
-    $('results').onclick = (e) => { if (e.target.dataset.url) download(e.target.dataset.url); };
+    $('results').onclick = (e) => {
+      const play = e.target.closest('button.play');
+      if (play) return togglePreview(play);
+      if (e.target.dataset.url) download(e.target.dataset.url);
+    };
 
     // --- Lecteur audio partagé ---
     const player = $('player');
     let currentSrc = null;
 
     function syncPlayButtons() {
-      for (const b of $('jobs').querySelectorAll('button.play')) {
+      for (const b of $('results').querySelectorAll('button.play')) {
         const playing = b.dataset.src === currentSrc && !player.paused;
-        b.textContent = playing ? '⏸ Pause' : '▶ Écouter';
+        b.textContent = playing ? '⏸' : '▶';
         b.setAttribute('aria-pressed', String(playing));
       }
     }
     for (const ev of ['play', 'pause', 'ended']) player.addEventListener(ev, syncPlayButtons);
 
-    $('jobs').addEventListener('click', (e) => {
-      const btn = e.target.closest('button.play');
-      if (!btn) return;
+    function togglePreview(btn) {
       const src = btn.dataset.src;
       if (src === currentSrc) {
         if (player.paused) player.play().catch(() => {});
@@ -169,7 +173,10 @@
         player.play().catch(() => {});
       }
       syncPlayButtons();
-    });
+    }
+
+    // Erreur de lecture (ex. pré-écoute impossible) : on revient à ▶.
+    player.addEventListener('error', () => { currentSrc = null; syncPlayButtons(); });
 
     // --- Colonne des téléchargements : mise à jour sans recréer les éléments ---
     const jobNodes = new Map(); // job.id → <li>
@@ -189,18 +196,6 @@
       row.querySelector('.i-text').textContent =
         `${item.title || '#' + item.index} : ${item.status} ${clampPct(item.percent)}%`;
       row.querySelector('.i-error').textContent = item.error || '';
-      let btn = row.querySelector('button.play');
-      if (item.playable) {
-        if (!btn) {
-          btn = document.createElement('button');
-          btn.type = 'button';
-          btn.className = 'play';
-          btn.dataset.src = `/api/downloads/${encodeURIComponent(job.id)}/files/${item.index}`;
-          row.appendChild(btn);
-        }
-      } else if (btn) {
-        btn.remove();
-      }
     }
 
     function updateJobNode(li, job) {

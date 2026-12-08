@@ -19,13 +19,6 @@ test('args : qualité MP3 → --audio-quality', () => {
   assert.equal(aq(buildDownloadArgs({ ...base, quality: '128' })), '128K');
 });
 
-test('args : --print after_move pour enregistrer le chemin du MP3, progression conservée', () => {
-  const args = buildDownloadArgs(base);
-  assert.equal(args[args.indexOf('--print') + 1], 'after_move:__FILE__:%(filepath)s');
-  assert.ok(args.includes('--no-quiet'));
-  assert.ok(args.includes('--progress'));
-});
-
 test('POST /api/downloads : quality best par défaut, 192/128 acceptés, inconnue → 400', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ytd-q-'));
   const config = { ...loadConfig({}, { home: dir }), dataDir: path.join(dir, 'data'), publicDir: path.resolve('public') };

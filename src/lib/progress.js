@@ -7,7 +7,6 @@ const RE_PERCENT = /\[download\]\s+(\d+(?:\.\d+)?)%/;
 const RE_ITEM = /Downloading (?:video|item)\s+(\d+)\s+of\s+(\d+)/i;
 const RE_DEST = /\[(?:download|ExtractAudio)\]\s+Destination:\s*(.+)$/;
 const RE_EXISTS = /\[download\]\s+(.+?)\s+has already been downloaded/;
-const RE_FILE = /^__FILE__:(.+)$/;
 const RE_ERROR = /^ERROR:\s*(?:\[[^\]]+\]\s*)?(?:([\w-]{6,}):\s*)?(.*)$/;
 
 /** Message lisible à partir d'une erreur yt-dlp brute. */
@@ -55,7 +54,7 @@ export function newJob(id, url, playlistEnd, quality = 'best') {
 
 function ensureItem(job, index) {
   while (job.items.length <= index) {
-    job.items.push({ index: job.items.length + 1, title: null, status: 'pending', percent: 0, error: null, file: null });
+    job.items.push({ index: job.items.length + 1, title: null, status: 'pending', percent: 0, error: null });
   }
   return job.items[index];
 }
@@ -78,15 +77,6 @@ export function applyLine(job, line) {
     job.current = Number(it[1]) - 1;
     const item = ensureItem(job, job.current);
     item.status = 'downloading';
-    return;
-  }
-
-  const f = l.match(RE_FILE);
-  if (f) {
-    if (job.current < 0) job.current = 0;
-    const item = ensureItem(job, job.current);
-    item.file = f[1].trim();
-    item.title = item.title || titleFromFile(item.file);
     return;
   }
 
@@ -154,22 +144,11 @@ export function finalizeJob(job, exitCode, fallbackError) {
   job.finishedAt = new Date().toISOString();
 }
 
-/**
- * Vue publique d'un job (sans état interne ni chemin de fichier).
- * `playable` : le titre est terminé, le job aussi (done / partial) et un MP3 a été enregistré.
- */
+/** Vue publique d'un job (sans état interne). */
 export function publicJob(job) {
-  const { current, items, ...rest } = job;
-  const n = items.length;
-  const finished = job.status === 'done' || job.status === 'partial';
+  const { current, ...rest } = job;
+  const n = job.items.length;
   const percent =
-    job.status === 'done' ? 100 : n ? Math.round(items.reduce((s, i) => s + i.percent, 0) / n) : 0;
-  return {
-    ...rest,
-    percent,
-    items: items.map(({ file, ...item }) => ({
-      ...item,
-      playable: finished && item.status === 'done' && Boolean(file)
-    }))
-  };
+    job.status === 'done' ? 100 : n ? Math.round(job.items.reduce((s, i) => s + i.percent, 0) / n) : 0;
+  return { ...rest, percent };
 }
