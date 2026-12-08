@@ -5,6 +5,8 @@ import { loggerRedact } from './lib/redact.js';
 import { validateYoutubeUrl } from './lib/urls.js';
 import { COOKIES_MAX_BYTES } from './lib/cookies.js';
 import { MAX_PLAYLIST_END } from './lib/config.js';
+import { parseIndex, resolveJobFile } from './lib/media.js';
+import { AUDIO_QUALITIES, DEFAULT_QUALITY } from './lib/ytdlpArgs.js';
 import { SEARCH_DEFAULT, SEARCH_MAX, QUERY_MAX_LEN, clampLimit, validateQuery } from './lib/search.js';
 
 function httpError(statusCode, message) {
@@ -33,6 +35,10 @@ export async function buildApp({ config, search, queue, cookies, logger }) {
   app.setErrorHandler((err, req, reply) => {
     const status = err.statusCode && err.statusCode >= 400 ? err.statusCode : 500;
     if (status >= 500) req.log.error({ err: { type: err.name, message: err.message } }, 'erreur');
+    // Garde le Content-Range posé par @fastify/send sur un 416 (plage invalide).
+    if (status === 416 && err.headers?.['Content-Range']) {
+      reply.header('Content-Range', err.headers['Content-Range']);
+    }
     reply.code(status).send({ error: status >= 500 ? 'Erreur interne' : err.message });
   });
 
@@ -74,7 +80,8 @@ export async function buildApp({ config, search, queue, cookies, logger }) {
           required: ['url'],
           properties: {
             url: { type: 'string' },
-            playlistEnd: { type: 'integer', minimum: 1, maximum: MAX_PLAYLIST_END }
+            playlistEnd: { type: 'integer', minimum: 1, maximum: MAX_PLAYLIST_END },
+            quality: { type: 'string', enum: Object.keys(AUDIO_QUALITIES), default: DEFAULT_QUALITY }
           }
         }
       }
@@ -82,7 +89,11 @@ export async function buildApp({ config, search, queue, cookies, logger }) {
     async (req, reply) => {
       const v = validateYoutubeUrl(req.body.url);
       if (!v.ok) throw httpError(400, v.error);
-      const job = queue.add({ url: v.url, playlistEnd: req.body.playlistEnd ?? config.playlistEnd });
+      const job = queue.add({
+        url: v.url,
+        playlistEnd: req.body.playlistEnd ?? config.playlistEnd,
+        quality: req.body.quality ?? DEFAULT_QUALITY
+      });
       return reply.code(202).send({ job });
     }
   );
@@ -96,6 +107,18 @@ export async function buildApp({ config, search, queue, cookies, logger }) {
     const job = queue.get(req.params.id);
     if (!job) throw httpError(404, 'Téléchargement introuvable');
     return { job };
+  });
+
+  // MP3 n° index (1-based) d'un job terminé (done / partial). reply.sendFile gère Range (206 / 416).
+  app.get('/api/downloads/:id/files/:index', async (req, reply) => {
+    const index = parseIndex(req.params.index);
+    const file = index && (await resolveJobFile(queue.getInternal(req.params.id), index, config.downloadDir));
+    if (!file) throw httpError(404, 'Fichier introuvable');
+    return reply.sendFile(file.rel, file.root, {
+      acceptRanges: true,
+      cacheControl: false,
+      contentType: 'audio/mpeg'
+    });
   });
 
   // --- Cookies (un seul compte) ---

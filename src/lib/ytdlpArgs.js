@@ -11,17 +11,32 @@ import path from 'node:path';
  * @param {string} [o.cookiesPath]  copie temporaire du cookies.txt
  * @param {string} [o.ffmpegPath]   fourni seulement si ffmpeg vient de bin/
  */
-export function buildDownloadArgs({ url, outputDir, playlistEnd, cookiesPath, ffmpegPath }) {
+/** Qualités MP3 acceptées → valeur de --audio-quality de yt-dlp. */
+export const AUDIO_QUALITIES = { best: '0', '192': '192K', '128': '128K' };
+export const DEFAULT_QUALITY = 'best';
+
+/**
+ * @param {object} o
+ * @param {'best'|'192'|'128'} [o.quality]
+ */
+export function buildDownloadArgs({ url, outputDir, playlistEnd, cookiesPath, ffmpegPath, quality = DEFAULT_QUALITY }) {
   const args = [
     '-x',
     '--audio-format',
     'mp3',
     '--audio-quality',
-    '0',
+    AUDIO_QUALITIES[quality] ?? AUDIO_QUALITIES[DEFAULT_QUALITY],
     '--embed-metadata',
     '--playlist-end',
     String(playlistEnd),
     '--newline',
+    // Chemin final de chaque MP3, sur une ligne `__FILE__:<chemin>` (après déplacement / conversion).
+    // --print active le mode silencieux : --no-quiet et --progress gardent la sortie de progression.
+    '--print',
+    'after_move:__FILE__:%(filepath)s',
+    '--no-simulate',
+    '--no-quiet',
+    '--progress',
     '--no-colors',
     '--windows-filenames',
     '-P',

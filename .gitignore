@@ -1,26 +1,6 @@
 node_modules/
-*.log
-dist/
-build/
-coverage/
-.cache/
-.DS_Store
-Thumbs.db
-.vscode/
-.idea/
-
-# Secrets
 .env
-.env.*
-!.env.example
-cookies*.txt
-
-# Téléchargements locaux
-downloads/
-*.mp3
-*.mp4
-*.webm
-*.m4a
+*.log
 
 # Binaires embarqués (téléchargés à part)
 bin/*
@@ -30,3 +10,4 @@ bin/*
 cookies.txt
 *cookies*.txt
 data/
+dist/

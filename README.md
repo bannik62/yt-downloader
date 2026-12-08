@@ -1,33 +1,5 @@
 # yt-downloader
 
-Downloader YouTube vers MP3 indépendant, sous forme de **PWA** installable sur PC et sur téléphone.
-
-## Principe
-- Installateurs **Windows / Mac / Linux** qui créent à l'installation un **serveur local** (Fastify + yt-dlp + ffmpeg intégrés). Il ne faut ni WSL ni Docker.
-- Le serveur sert la PWA sur `localhost` (le téléphone y accède sur le même Wi-Fi).
-- Les téléchargements partent de **l'IP de la maison** (pas de VPS ni de proxy).
-- **Module de recherche** YouTube intégré.
-- **cookies.txt optionnel** d'un **compte YouTube secondaire** (jamais le compte principal).
-- Playlists limitées avec `--playlist-end`.
-- Désinstallation par la méthode normale de chaque système.
-- **Image Docker** en option.
-
-## Architecture
-```
-PWA (Svelte) -> serveur local Fastify -> recherche (yt-dlp) / téléchargement (yt-dlp + ffmpeg, cookies optionnels) -> YouTube via IP maison -> dossier Musique
-```
-
-## Développement
-- Développement dans WSL. Les utilisateurs finaux n'en ont pas besoin.
-- Statut : en conception, pas encore de code.
-
-## Sécurité
-- Ne jamais committer `cookies*.txt` ni `.env` (exclus par le `.gitignore`).
-
----
-
-# yt-downloader
-
 Downloader YouTube → MP3 local et indépendant (yt-dlp + ffmpeg), serveur Node.js (Fastify).
 Pas de VPS, pas de proxy : tout tourne sur ta machine.
 
@@ -69,10 +41,11 @@ Exemple : `YTD_LAN=1 PORT=4000 npm run dev`
 
 | Route | Rôle |
 |---|---|
-| `GET /api/search?q=…&n=10` | Recherche YouTube (n : 1..25). Renvoie `id, title, duration, channel, thumbnail, url` |
-| `POST /api/downloads` `{ "url": "…", "playlistEnd": 10 }` | Ajoute un MP3 / une playlist à la file (202). `playlistEnd` optionnel (1..50, défaut 10) |
+| `GET /api/search?q=…&n=10` | Recherche YouTube (n : 1..50, défaut 10). Renvoie `id, title, duration, channel, thumbnail, url` |
+| `POST /api/downloads` `{ "url": "…", "playlistEnd": 10, "quality": "best" }` | Ajoute un MP3 / une playlist à la file (202). `playlistEnd` optionnel (1..50, défaut 10). `quality` optionnel : `"best"` (VBR, `--audio-quality 0`, défaut), `"192"` (`192K`) ou `"128"` (`128K`) — autre valeur → 400 |
 | `GET /api/downloads` | File et progression (polling). Par titre : `status`, `percent`, `error` lisible |
 | `GET /api/downloads/:id` | Un téléchargement |
+| `GET /api/downloads/:id/files/:index` | Sert le MP3 n° `index` (1-based, = `item.index`) d'un job terminé (`done`, ou `partial` pour ses titres réussis). `Content-Type: audio/mpeg`, support `Range` (206 + `Content-Range`, 416 si la plage est invalide). 404 si le job est inconnu ou non terminé, si l'index est invalide / hors limites, si le fichier est absent ou si son chemin résolu sort du dossier de téléchargement |
 | `DELETE /api/downloads/finished` | Retire de la file les téléchargements terminés ou en erreur (`{ "removed": n }`). Ne touche pas aux jobs en attente/en cours ni aux MP3 sur le disque |
 | `GET /api/account/cookies` | `{ present, updatedAt }` |
 | `POST /api/account/cookies` | Envoie un `cookies.txt` (Netscape) : multipart (champ fichier) ou corps `text/plain` — 512 Ko max |
@@ -85,6 +58,14 @@ curl -XPOST localhost:3939/api/downloads -H 'content-type: application/json' \
 curl localhost:3939/api/downloads
 curl -F file=@cookies.txt localhost:3939/api/account/cookies
 ```
+
+### Page (provisoire)
+
+- Deux colonnes : recherche à gauche, téléchargements à droite (empilées sous 800 px).
+- Bouton **▶ Écouter** à côté de chaque MP3 terminé : un seul lecteur `<audio>` partagé. Re-cliquer met en pause, cliquer sur un autre titre change de piste. Le rafraîchissement (polling) ne recrée pas les boutons.
+- Bouton **⚙ Paramètres** dans l'en-tête : ouvre une fenêtre modale (`<dialog>`), fermée par Échap, un clic à côté ou « Fermer ». Réglages gardés dans le `localStorage` :
+  - *Nombre de résultats de recherche* : 10 (défaut), 20, 25 ou 50 → envoyé en `n=` à `/api/search` ;
+  - *Qualité MP3* : Meilleure (VBR, défaut), 192 kbit/s, 128 kbit/s → envoyée en `quality` à `POST /api/downloads`.
 
 ### Cookies YouTube (optionnel)
 

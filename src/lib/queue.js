@@ -22,8 +22,8 @@ export class DownloadQueue {
     this.#log = log;
   }
 
-  add({ url, playlistEnd }) {
-    const job = newJob(randomUUID(), url, playlistEnd);
+  add({ url, playlistEnd, quality }) {
+    const job = newJob(randomUUID(), url, playlistEnd, quality);
     this.#jobs.push(job);
     this.#trim();
     queueMicrotask(() => this.#pump());
@@ -48,6 +48,11 @@ export class DownloadQueue {
     const before = this.#jobs.length;
     this.#jobs = this.#jobs.filter((j) => !['done', 'partial', 'error'].includes(j.status));
     return before - this.#jobs.length;
+  }
+
+  /** Job interne (avec les chemins de fichiers) — usage serveur uniquement, jamais renvoyé tel quel. */
+  getInternal(id) {
+    return this.#jobs.find((j) => j.id === id) ?? null;
   }
 
   /** Garde les `maxJobs` derniers jobs (jamais un job en cours ou en attente). */

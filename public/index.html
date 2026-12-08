@@ -18,12 +18,46 @@
     .url { display: block; overflow-wrap: anywhere; }
     .err { color: #b00020; }
     small { color: #666; }
-    .col-head { display: flex; justify-content: space-between; align-items: center; gap: .5rem; flex-wrap: wrap; }
+    .col-head, .page-head { display: flex; justify-content: space-between; align-items: center; gap: .5rem; flex-wrap: wrap; }
+    .page-head h1 { margin: 0; }
+    .item { display: flex; align-items: baseline; gap: .5rem; flex-wrap: wrap; }
+    .play { font-size: .85rem; padding: .1rem .4rem; }
+    dialog { border: 1px solid #ccc; border-radius: .5rem; padding: 1rem 1.25rem; max-width: 22rem; }
+    dialog::backdrop { background: rgba(0, 0, 0, .4); }
+    dialog label { display: block; margin: 1rem 0; }
+    dialog select { margin-left: .5rem; }
+    .dialog-actions { text-align: right; }
   </style>
 </head>
 <body>
-  <h1>yt-downloader</h1>
+  <header class="page-head">
+    <h1>yt-downloader</h1>
+    <button id="settings-btn" type="button" aria-haspopup="dialog">⚙ Paramètres</button>
+  </header>
   <p><small>Page provisoire — la PWA arrive plus tard.</small></p>
+
+  <dialog id="settings" aria-labelledby="settings-title">
+    <h2 id="settings-title">Paramètres</h2>
+    <label for="search-n">Nombre de résultats de recherche
+      <select id="search-n">
+        <option value="10">10</option>
+        <option value="20">20</option>
+        <option value="25">25</option>
+        <option value="50">50</option>
+      </select>
+    </label>
+    <label for="mp3-quality">Qualité MP3
+      <select id="mp3-quality">
+        <option value="best">Meilleure (VBR)</option>
+        <option value="192">192 kbit/s</option>
+        <option value="128">128 kbit/s</option>
+      </select>
+    </label>
+    <div class="dialog-actions"><button id="settings-close" type="button">Fermer</button></div>
+  </dialog>
+
+  <!-- Un seul lecteur audio partagé par tous les boutons ▶ -->
+  <audio id="player" preload="none"></audio>
   <main class="columns">
     <section id="col-search">
       <h2>Recherche YouTube</h2>
@@ -44,10 +78,53 @@
   <script>
     const $ = (id) => document.getElementById(id);
     const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    const clampPct = (v) => Math.max(0, Math.min(100, Number(v) || 0));
 
+    // --- Paramètres (localStorage) ---
+    const SEARCH_N_KEY = 'yt-downloader.searchResults';
+    const SEARCH_N_CHOICES = [10, 20, 25, 50];
+    function getSearchN() {
+      try {
+        const n = Number(localStorage.getItem(SEARCH_N_KEY));
+        return SEARCH_N_CHOICES.includes(n) ? n : 10;
+      } catch {
+        return 10;
+      }
+    }
+    const QUALITY_KEY = 'yt-downloader.mp3Quality';
+    const QUALITY_CHOICES = ['best', '192', '128'];
+    function getQuality() {
+      try {
+        const q = localStorage.getItem(QUALITY_KEY);
+        return QUALITY_CHOICES.includes(q) ? q : 'best';
+      } catch {
+        return 'best';
+      }
+    }
+    const mp3Quality = $('mp3-quality');
+    mp3Quality.onchange = () => {
+      try { localStorage.setItem(QUALITY_KEY, QUALITY_CHOICES.includes(mp3Quality.value) ? mp3Quality.value : 'best'); } catch {}
+    };
+
+    const settings = $('settings');
+    const searchN = $('search-n');
+    $('settings-btn').onclick = () => {
+      searchN.value = String(getSearchN());
+      mp3Quality.value = getQuality();
+      settings.showModal();
+    };
+    $('settings-close').onclick = () => settings.close();
+    // Clic sur le fond (le <dialog> lui-même, hors de son contenu) → fermer. Échap est géré nativement.
+    settings.addEventListener('click', (e) => { if (e.target === settings) settings.close(); });
+    searchN.onchange = () => {
+      const n = Number(searchN.value);
+      try { localStorage.setItem(SEARCH_N_KEY, String(SEARCH_N_CHOICES.includes(n) ? n : 10)); } catch {}
+    };
+
+    // --- Téléchargement ---
     async function download(url) {
       const r = await fetch('/api/downloads', {
-        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url })
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url, quality: getQuality() })
       });
       if (!r.ok) alert((await r.json()).error);
       refresh();
@@ -57,7 +134,7 @@
       e.preventDefault();
       const q = $('q').value.trim();
       if (/^https?:\/\//i.test(q)) return download(q);
-      const r = await fetch('/api/search?q=' + encodeURIComponent(q));
+      const r = await fetch('/api/search?q=' + encodeURIComponent(q) + '&n=' + getSearchN());
       const data = await r.json();
       if (!r.ok) { $('results').innerHTML = `<li class="err">${esc(data.error)}</li>`; return; }
       $('results').innerHTML = data.items.map((i) =>
@@ -66,16 +143,116 @@
     };
     $('results').onclick = (e) => { if (e.target.dataset.url) download(e.target.dataset.url); };
 
+    // --- Lecteur audio partagé ---
+    const player = $('player');
+    let currentSrc = null;
+
+    function syncPlayButtons() {
+      for (const b of $('jobs').querySelectorAll('button.play')) {
+        const playing = b.dataset.src === currentSrc && !player.paused;
+        b.textContent = playing ? '⏸ Pause' : '▶ Écouter';
+        b.setAttribute('aria-pressed', String(playing));
+      }
+    }
+    for (const ev of ['play', 'pause', 'ended']) player.addEventListener(ev, syncPlayButtons);
+
+    $('jobs').addEventListener('click', (e) => {
+      const btn = e.target.closest('button.play');
+      if (!btn) return;
+      const src = btn.dataset.src;
+      if (src === currentSrc) {
+        if (player.paused) player.play().catch(() => {});
+        else player.pause();
+      } else {
+        currentSrc = src;
+        player.src = src; // nouvelle piste
+        player.play().catch(() => {});
+      }
+      syncPlayButtons();
+    });
+
+    // --- Colonne des téléchargements : mise à jour sans recréer les éléments ---
+    const jobNodes = new Map(); // job.id → <li>
+
+    function createJobNode(id) {
+      const li = document.createElement('li');
+      li.dataset.job = id;
+      li.innerHTML = `<div><b class="j-status"></b> <span class="j-pct"></span> — <small class="url"></small></div>
+        <progress max="100" value="0"></progress>
+        <div class="j-items"></div>
+        <div class="err j-error"></div>`;
+      jobNodes.set(id, li);
+      return li;
+    }
+
+    function updateItemNode(row, job, item) {
+      row.querySelector('.i-text').textContent =
+        `${item.title || '#' + item.index} : ${item.status} ${clampPct(item.percent)}%`;
+      row.querySelector('.i-error').textContent = item.error || '';
+      let btn = row.querySelector('button.play');
+      if (item.playable) {
+        if (!btn) {
+          btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'play';
+          btn.dataset.src = `/api/downloads/${encodeURIComponent(job.id)}/files/${item.index}`;
+          row.appendChild(btn);
+        }
+      } else if (btn) {
+        btn.remove();
+      }
+    }
+
+    function updateJobNode(li, job) {
+      li.querySelector('.j-status').textContent = job.status;
+      li.querySelector('.j-pct').textContent = `${clampPct(job.percent)}%`;
+      li.querySelector('.url').textContent = job.url;
+      li.querySelector('progress').value = clampPct(job.percent);
+      li.querySelector('.j-error').textContent = job.error || '';
+
+      const box = li.querySelector('.j-items');
+      const rows = new Map([...box.children].map((r) => [r.dataset.item, r]));
+      let prev = null;
+      for (const item of job.items) {
+        const key = String(item.index);
+        let row = rows.get(key);
+        if (!row) {
+          row = document.createElement('div');
+          row.className = 'item';
+          row.dataset.item = key;
+          row.innerHTML = '<span class="i-text"></span> <span class="err i-error"></span>';
+        }
+        rows.delete(key);
+        updateItemNode(row, job, item);
+        const expected = prev ? prev.nextSibling : box.firstChild;
+        if (expected !== row) box.insertBefore(row, expected);
+        prev = row;
+      }
+      for (const r of rows.values()) r.remove();
+    }
+
+    function renderJobs(jobs) {
+      const list = $('jobs');
+      const seen = new Set();
+      let prev = null;
+      for (const job of jobs.slice().reverse()) {
+        seen.add(job.id);
+        const li = jobNodes.get(job.id) || createJobNode(job.id);
+        updateJobNode(li, job);
+        const expected = prev ? prev.nextSibling : list.firstChild;
+        if (expected !== li) list.insertBefore(li, expected);
+        prev = li;
+      }
+      for (const [id, li] of jobNodes) {
+        if (!seen.has(id)) { li.remove(); jobNodes.delete(id); }
+      }
+      syncPlayButtons();
+    }
+
     async function refresh() {
-      const { jobs } = await (await fetch('/api/downloads')).json();
-      $('jobs').innerHTML = jobs.slice().reverse().map((j) => {
-        const pct = Math.max(0, Math.min(100, Number(j.percent) || 0));
-        return `<li>
-         <div><b>${esc(j.status)}</b> ${pct}% — <small class="url">${esc(j.url)}</small></div>
-         <progress max="100" value="${pct}">${pct}%</progress>
-         ${j.items.map((i) => `<div>${esc(i.title || '#' + i.index)} : ${esc(i.status)} ${Number(i.percent) || 0}%${i.error ? ` <span class="err">${esc(i.error)}</span>` : ''}</div>`).join('')}
-         ${j.error ? `<div class="err">${esc(j.error)}</div>` : ''}</li>`;
-      }).join('');
+      const r = await fetch('/api/downloads');
+      if (!r.ok) return;
+      renderJobs((await r.json()).jobs);
     }
     $('clear').onclick = async () => {
       await fetch('/api/downloads/finished', { method: 'DELETE' });
