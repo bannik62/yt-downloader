@@ -57,12 +57,13 @@ export function parseSearchOutput(stdout) {
 
 /**
  * Lance la recherche via yt-dlp (arbre de processus tué au timeout ou à l'arrêt du serveur).
- * @param {{ ytdlpPath: string, procs?: import('./proc.js').processes }} deps
+ * @param {{ ytdlpPath: string | (() => string), procs?: import('./proc.js').processes }} deps
  * @returns {(query: string, limit: number) => Promise<ReturnType<typeof parseSearchOutput>>}
  */
 export function createSearch({ ytdlpPath, timeoutMs = 30_000, procs = processes }) {
   return async (query, limit) => {
-    const r = await runCapture(ytdlpPath, buildSearchArgs({ query, limit }), { timeoutMs, procs });
+    const bin = typeof ytdlpPath === 'function' ? ytdlpPath() : ytdlpPath; // fonction : le chemin peut changer après le setup
+    const r = await runCapture(bin, buildSearchArgs({ query, limit }), { timeoutMs, procs });
     if (r.spawnError === 'ENOENT') {
       throw Object.assign(new Error('yt-dlp est introuvable (bin/ ou PATH)'), { statusCode: 503 });
     }

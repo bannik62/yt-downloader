@@ -40,10 +40,11 @@ function sendPipeFallback(reply, preview, videoId, ac) {
  * @param {(q: string, n: number) => Promise<unknown[]>} deps.search
  * @param {import('./lib/queue.js').DownloadQueue} deps.queue
  * @param {import('./lib/cookies.js').CookieStore} deps.cookies
+ * @param {ReturnType<import('./lib/setup.js').createSetup>} [deps.setup]  préparation de yt-dlp/ffmpeg ; sans lui, toujours « prêt »
  * @param {object|boolean} [deps.logger]
  * @param {Map<string, {type: string, data: Buffer}>} [deps.embeddedPublic]  public/ embarqué (exécutable) ; sinon config.publicDir
  */
-export async function buildApp({ config, search, queue, cookies, preview, logger, embeddedPublic }) {
+export async function buildApp({ config, search, queue, cookies, preview, setup, logger, embeddedPublic }) {
   const app = Fastify({
     logger:
       logger ??
@@ -56,7 +57,7 @@ export async function buildApp({ config, search, queue, cookies, preview, logger
     const status = err.statusCode && err.statusCode >= 400 ? err.statusCode : 500;
     const message = redactText(err.message);
     if (status >= 500) req.log.error({ err: { type: err.name, message } }, 'erreur');
-    reply.code(status).send({ error: status >= 500 && !err.preview ? 'Erreur interne' : message });
+    reply.code(status).send({ error: status >= 500 && !err.preview && !err.expose ? 'Erreur interne' : message });
   });
 
   await app.register(multipart, { limits: { fileSize: COOKIES_MAX_BYTES, files: 1, fields: 0 } });
@@ -65,10 +66,33 @@ export async function buildApp({ config, search, queue, cookies, preview, logger
 
   app.get('/api/health', async () => ({ ok: true }));
 
+  // --- Préparation de yt-dlp / ffmpeg (premier lancement de l'exécutable) ---
+  app.get('/api/setup/status', async () => (setup ? setup.getState() : { status: 'ready' }));
+  app.post('/api/setup/retry', async (req, reply) => {
+    const started = setup ? setup.retry() : false;
+    return reply.code(started ? 202 : 200).send(setup ? setup.getState() : { status: 'ready' });
+  });
+
+  // Recherche, téléchargement et pré-écoute ont besoin de yt-dlp (et ffmpeg) : 503 tant que ce n'est pas prêt.
+  const requireReady = async () => {
+    const st = setup?.getState();
+    if (!st || st.status === 'ready') return;
+    throw Object.assign(
+      httpError(
+        503,
+        st.status === 'error'
+          ? `Préparation impossible. ${st.error} — clique sur « Réessayer ».`
+          : 'Préparation en cours : téléchargement de yt-dlp et ffmpeg… Réessaie dans un instant.'
+      ),
+      { expose: true } // message lisible renvoyé tel quel malgré le 5xx
+    );
+  };
+
   // --- Recherche ---
   app.get(
     '/api/search',
     {
+      onRequest: requireReady,
       schema: {
         querystring: {
           type: 'object',
@@ -95,6 +119,7 @@ export async function buildApp({ config, search, queue, cookies, preview, logger
   app.post(
     '/api/downloads',
     {
+      onRequest: requireReady,
       // force : booléen strict (pas de conversion de "true" / 1).
       preValidation: async (req) => {
         if (req.body && typeof req.body === 'object' && 'force' in req.body && typeof req.body.force !== 'boolean') {
@@ -151,7 +176,7 @@ export async function buildApp({ config, search, queue, cookies, preview, logger
   });
 
   // --- Pré-écoute (rien n'est écrit sur le disque) ---
-  app.get('/api/preview/:videoId', async (req, reply) => {
+  app.get('/api/preview/:videoId', { onRequest: requireReady }, async (req, reply) => {
     const { videoId } = req.params;
     if (!isValidVideoId(videoId)) throw httpError(400, 'Identifiant vidéo invalide');
     if (!preview) throw httpError(503, 'Pré-écoute indisponible');

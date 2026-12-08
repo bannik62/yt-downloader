@@ -28,6 +28,11 @@
     dialog label { display: block; margin: 1rem 0; }
     dialog select { margin-left: .5rem; }
     .dialog-actions { text-align: right; }
+    #setup { border: 1px solid #c9a227; background: #fff8e1; border-radius: .5rem; padding: .75rem 1rem; margin: 1rem 0; }
+    #setup.failed { border-color: #b00020; background: #fdecee; }
+    #setup p { margin: 0 0 .5rem; }
+    #setup progress { display: block; }
+    [hidden] { display: none !important; }
   </style>
 </head>
 <body>
@@ -35,6 +40,12 @@
     <h1>yt-downloader</h1>
     <button id="settings-btn" type="button" aria-haspopup="dialog">⚙ Paramètres</button>
   </header>
+  <div id="setup" role="status" hidden>
+    <p id="setup-msg"></p>
+    <progress id="setup-bar" max="100"></progress>
+    <p><small id="setup-detail"></small></p>
+    <button id="setup-retry" type="button" hidden>Réessayer</button>
+  </div>
   <p><small>Page provisoire — la PWA arrive plus tard.</small></p>
 
   <dialog id="settings" aria-labelledby="settings-title">
@@ -81,6 +92,56 @@
     const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
     const clampPct = (v) => Math.max(0, Math.min(100, Number(v) || 0));
 
+    // --- Préparation de yt-dlp / ffmpeg (premier lancement de l'exécutable) ---
+    // Tant que ce n'est pas prêt : recherche, téléchargement et pré-écoute sont désactivés (le serveur les refuse aussi, 503).
+    let setupReady = false;
+    let setupTimer = null;
+    const fmtMo = (n) => (n / 1024 / 1024).toFixed(1).replace('.', ',') + ' Mo';
+
+    function syncDisabled() {
+      $('q').disabled = !setupReady;
+      $('f').querySelector('button').disabled = !setupReady;
+      for (const b of document.querySelectorAll('#results button.play, #results button.dl')) b.disabled = !setupReady;
+    }
+
+    function renderSetup(st) {
+      setupReady = st.status === 'ready';
+      const box = $('setup');
+      box.hidden = setupReady;
+      box.classList.toggle('failed', st.status === 'error');
+      $('setup-retry').hidden = st.status !== 'error';
+      $('setup-bar').hidden = st.status !== 'downloading';
+      if (st.status === 'downloading') {
+        $('setup-msg').textContent = 'Préparation : téléchargement de yt-dlp et ffmpeg…';
+        const bar = $('setup-bar');
+        if (st.percent == null) bar.removeAttribute('value'); else bar.value = clampPct(st.percent);
+        const what = st.phase === 'extract' ? `${st.current} : extraction…` : `${st.current} (${st.step}/${st.steps})`;
+        const size = st.phase !== 'extract' && st.received ? ` — ${fmtMo(st.received)}${st.total ? ' / ' + fmtMo(st.total) : ''}` : '';
+        $('setup-detail').textContent = what + size + (st.percent != null && st.phase !== 'extract' ? ` (${st.percent} %)` : '');
+      } else if (st.status === 'error') {
+        $('setup-msg').textContent = st.error || 'Préparation impossible.';
+        $('setup-detail').textContent = 'Vérifie ta connexion Internet puis clique sur Réessayer.';
+      }
+      syncDisabled();
+    }
+
+    async function pollSetup() {
+      clearTimeout(setupTimer);
+      try {
+        const r = await fetch('/api/setup/status');
+        if (r.ok) renderSetup(await r.json());
+      } catch {}
+      // Prêt : on arrête. Erreur : on attend le clic sur Réessayer. Sinon on continue.
+      if (!setupReady && !$('setup').classList.contains('failed')) setupTimer = setTimeout(pollSetup, 1000);
+    }
+    $('setup-retry').onclick = async () => {
+      $('setup-retry').hidden = true;
+      try { await fetch('/api/setup/retry', { method: 'POST' }); } catch {}
+      pollSetup();
+    };
+    syncDisabled(); // désactivé jusqu'à la première réponse de /api/setup/status
+    pollSetup();
+
     // --- Paramètres (localStorage) ---
     const SEARCH_N_KEY = 'yt-downloader.searchResults';
     const SEARCH_N_CHOICES = [10, 20, 25, 50];
@@ -124,6 +185,7 @@
 
     // --- Téléchargement ---
     async function download(url, force = false) {
+      if (!setupReady) return;
       const r = await fetch('/api/downloads', {
         method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ url, quality: getQuality(), force })
@@ -150,10 +212,12 @@
           slot.dataset.dl = String(dl);
         }
       }
+      syncDisabled();
     }
 
     $('f').onsubmit = async (e) => {
       e.preventDefault();
+      if (!setupReady) return;
       const q = $('q').value.trim();
       if (/^https?:\/\//i.test(q)) return download(q);
       const r = await fetch('/api/search?q=' + encodeURIComponent(q) + '&n=' + getSearchN());
@@ -167,6 +231,7 @@
          <span class="dl-slot" data-url="${esc(i.url)}">${resultButtonsHtml(i)}</span></li>`).join('');
       syncResultBadges();
       syncPlayButtons();
+      syncDisabled();
     };
     $('results').onclick = (e) => {
       const play = e.target.closest('button.play');
@@ -189,6 +254,7 @@
     for (const ev of ['play', 'pause', 'ended']) player.addEventListener(ev, syncPlayButtons);
 
     function togglePreview(btn) {
+      if (!setupReady) return;
       const src = btn.dataset.src;
       if (src === currentSrc) {
         if (player.paused) player.play().catch(() => {});

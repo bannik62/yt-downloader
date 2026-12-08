@@ -3,6 +3,7 @@
 //
 //   npm run build:exe          (alias : npm run build:win)
 //   node scripts/build-exe.js [--skip-fetch] [--force]
+//   npm run build:release      → dist/release/yt-downloader.exe seul (node scripts/build-exe.js --release)
 //
 // Étapes :
 //  1. fetch-binaries : yt-dlp.exe + ffmpeg.exe dans dist/win/ (SHA-256 vérifiés)
@@ -16,7 +17,7 @@ import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { inject } from 'postject';
 import { fetchBinaries } from './fetch-binaries.js';
-import { ChecksumError, downloadFile, fetchText, formatSize, parseChecksums, sha256File } from './lib/download.js';
+import { ChecksumError, downloadFile, fetchText, formatSize, parseChecksums, sha256File } from '../src/lib/download.js';
 import { readPublicDirAsRecord } from '../src/lib/embedded.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -96,13 +97,19 @@ export function stripSignature(buf) {
   return { buf: buf.subarray(0, end), stripped: true };
 }
 
-export async function buildExe({ root = ROOT, skipFetch = false, force = false, log = console.log } = {}) {
-  const outDir = path.join(root, 'dist', 'win');
+/**
+ * @param {object} [o]
+ * @param {boolean} [o.release]  build:release : uniquement dist/release/yt-downloader.exe, sans yt-dlp.exe/ffmpeg.exe
+ *   (l'exécutable les télécharge au premier lancement). Sinon : dist/win/ avec les 3 .exe.
+ */
+export async function buildExe({ root = ROOT, release = false, skipFetch = false, force = false, log = console.log } = {}) {
+  const outDir = path.join(root, 'dist', release ? 'release' : 'win');
   const cacheDir = path.join(root, 'dist', 'cache');
+  if (release) await fsp.rm(outDir, { recursive: true, force: true }); // dossier de sortie à nous : rien d'autre que l'exe
   await fsp.mkdir(outDir, { recursive: true });
   await fsp.mkdir(cacheDir, { recursive: true });
 
-  if (!skipFetch) await fetchBinaries({ outDir, cacheDir, force, log });
+  if (!release && !skipFetch) await fetchBinaries({ outDir, cacheDir, force, log });
 
   log('Bundle (esbuild)…');
   const bundleFile = path.join(cacheDir, 'bundle.cjs');
@@ -133,18 +140,22 @@ export async function buildExe({ root = ROOT, skipFetch = false, force = false, 
     const st = await fsp.stat(path.join(outDir, name));
     if (st.isFile()) files.push({ name, size: st.size });
   }
-  log('\ndist/win :');
+  log(`\ndist/${release ? 'release' : 'win'} :`);
   for (const f of files) log(`  ${f.name.padEnd(20)} ${formatSize(f.size)}`);
-  log('\nLancer : dist/win/yt-downloader.exe (garder les 3 .exe dans le même dossier)');
+  log(
+    release
+      ? '\nExécutable seul : yt-dlp et ffmpeg sont téléchargés au premier lancement (%LOCALAPPDATA%\\yt-downloader\\bin).'
+      : '\nLancer : dist/win/yt-downloader.exe (garder les 3 .exe dans le même dossier)'
+  );
   return { target, files, signatureStripped: stripped };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
   try {
-    await buildExe({ skipFetch: args.includes('--skip-fetch'), force: args.includes('--force') });
+    await buildExe({ release: args.includes('--release'), skipFetch: args.includes('--skip-fetch'), force: args.includes('--force') });
   } catch (e) {
-    console.error(`build:exe : ${e.message}`);
+    console.error(`build : ${e.message}`);
     if (e instanceof ChecksumError) console.error('Somme de contrôle incorrecte : build arrêté.');
     process.exit(1);
   }
