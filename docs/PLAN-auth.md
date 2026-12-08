@@ -17,3 +17,13 @@ Objectif : aucun fichier cookies.txt à manipuler ; l'utilisateur se connecte un
 - Si le profil habituel est choisi, c'est le compte qui y est connecté qui sert (souvent le compte principal) : la PWA doit l'afficher clairement.
 - Pas d'OAuth Google : il donne un jeton d'API, pas les cookies dont yt-dlp a besoin.
 - Fermeture auto : possible seulement si le navigateur a été lancé par l'appli (instance séparée).
+
+---
+
+# Demande : mise en page de la page provisoire
+
+Demande de mise en page uniquement (pas encore le design final, qui viendra avec la PWA Svelte et grok-uiux) :
+- Passer de la disposition verticale (recherche au-dessus, téléchargements en dessous) à **deux colonnes** :
+  - **colonne gauche** : recherche YouTube (champ + résultats + bouton MP3) ;
+  - **colonne droite** : liste des téléchargements en cours avec leur barre de progression.
+- Sur petit écran (téléphone), les colonnes peuvent repasser l'une sous l'autre.
